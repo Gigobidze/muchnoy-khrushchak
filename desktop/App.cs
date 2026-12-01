@@ -329,7 +329,7 @@ public partial class App {
   e.facts=e.facts.Where(kv=>Fields.Contains(kv.Key)).ToDictionary(x=>x.Key,x=>x.Value);
   e.summary=Short(e.summary,1800);e.organizer=Short(e.organizer,250);e.edition=Short(e.edition,120);e.note=Short(e.note,2000);e.topics=(e.topics??new string[0]).Where(x=>new[]{"biology","bioinformatics","ecology","biotech","other"}.Contains(x)).Distinct().ToArray();e.audience=(e.audience??new string[0]).Where(x=>new[]{"school","bachelor","master","phd","open"}.Contains(x)).Distinct().ToArray();
   e.start=DatePart(e.start);e.end=DatePart(e.end);e.deadline=DatePart(e.deadline);e.deadlineTime=Short(e.deadlineTime,100);
-  if(!new[]{"online","offline","hybrid","unknown"}.Contains(e.format))e.format="unknown";if(!new[]{"free","paid","unknown"}.Contains(e.price))e.price="unknown";if(!new[]{"hackathon","olympiad","competition","education"}.Contains(e.type))e.type="competition";
+  if(!new[]{"online","offline","hybrid","unknown"}.Contains(e.format))e.format="unknown";if(!new[]{"free","paid","unknown"}.Contains(e.price))e.price="unknown";if(!DiscoveryEventTypes.ContainsKey(e.type??""))e.type="competition";
   if(allowed!=null){if(e.facts["dates"].url==""){e.start="";e.end="";}if(e.facts["deadline"].url==""){e.deadline="";e.deadlineTime="";}if(e.facts["price"].url=="")e.price="unknown";if(e.facts["format"].url=="")e.format="unknown";if(e.facts["audience"].url=="")e.audience=new string[0];}
   if(!new[]{"candidate","partial","ai","checked"}.Contains(e.status))e.status="candidate";
   e.id=Identity(e.sources[0].url+"#"+e.edition);if(String.IsNullOrEmpty(e.@checked))e.@checked=DateTime.UtcNow.ToString("o");

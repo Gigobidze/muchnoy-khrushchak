@@ -26,17 +26,52 @@
  }
  async function refresh(reset=false){await get();if(reset)dirty=false;settings();status();newsList();directory();}
  async function run(force=false){if(running)return;let begin;try{begin=await api('news-begin',{force});if(begin.skipped){if(force)toast(begin.reason==='running'?'Проверка уже запущена в другом окне.':'Проверка пока не требуется.');return;}}catch(e){if(force)toast(e.message,true);return;}
-  running=true;cancelled=false;await get();status();newsList();const results=[],all=[];let added=0,found=0,error='';
+  running=true;cancelled=false;const results=[],all=[];let added=0,found=0,error='';
   try{
+   await get();status();newsList();
    const sources=begin.sources;
    for(let offset=0;offset<sources.length&&!cancelled;offset+=2){
     const batch=await Promise.all(sources.slice(offset,offset+2).map(async source=>{try{const r=await api('news-fetch',{runId:begin.runId,sourceId:source.id});const items=P.parse(r.body,source,begin.config.eventMode);if(!items.length)throw Error('На странице не найдены публикации поддерживаемого формата.');results.push({id:source.id,name:source.name,ok:true,found:items.length,error:''});return items;}catch(e){results.push({id:source.id,name:source.name,ok:false,found:0,error:e.message.slice(0,300)});return [];}}));all.push(...batch.flat());$('newsStatus').textContent=`Проверено источников: ${Math.min(offset+2,sources.length)} / ${sources.length}`;
    }
-   const known=new Map(begin.config.items.map(i=>[P.key(i.url),i])),unique=[...new Map(all.map(i=>[P.key(i.url),i])).values()];
-   unique.sort((a,b)=>Number(known.has(P.key(a.url)))-Number(known.has(P.key(b.url)))||Number(b.isEvent)-Number(a.isEvent)||String(b.published).localeCompare(String(a.published)));
-   const selected=unique.slice(0,100);let budget=12;
+   const known=new Map(begin.config.items.map(i=>[P.key(i.url),i]));
+   const feeds=new Map(sources.map(source=>[source.id,source]));
+   const readable=item=>P.canReadArticle(item.url,feeds.get(item.sourceId));
+   const unique=new Map();
+   for(const item of all){
+    const key=P.key(item.url),old=unique.get(key);
+    if(!old||(!readable(old)&&readable(item)))unique.set(key,item);
+   }
+   const items=[...unique.values()].filter(item=>!known.get(P.key(item.url))?.eventId);
+   const pending=items.filter(item=>!known.get(P.key(item.url))?.articleChecked&&readable(item));
+   const queues=new Map(sources.map(source=>[source.id,[]]));
+   pending.sort((a,b)=>Number(known.has(P.key(a.url)))-Number(known.has(P.key(b.url)))||Number(b.isEvent)-Number(a.isEvent));
+   for(const item of pending){const queue=queues.get(item.sourceId);if(queue.length<5)queue.push(item);}
+   const articles=Array.from({length:5},(_,i)=>[...queues.values()].map(queue=>queue[i]).filter(Boolean)).flat().slice(0,24);
+   const reviewed=new Map();
+   for(let offset=0;offset<articles.length&&!cancelled;offset+=4){
+    $('newsStatus').textContent='Читаю публикации: '+Math.min(offset+4,articles.length)+' / '+articles.length;
+    await Promise.all(articles.slice(offset,offset+4).map(async item=>{
+     try{
+      const response=await api('news-fetch',{runId:begin.runId,sourceId:item.sourceId,articleUrl:item.url});
+      reviewed.set(P.key(item.url),P.article(response.body,item,begin.config.eventMode));
+     }catch(error){reviewed.set(P.key(item.url),{...item,isEvent:P.canCaptureFromListing(item),error:error.message.slice(0,300)});}
+    }));
+   }
+   const today=new Date().toISOString().slice(0,10);
+   const selected=items.map(item=>{
+    const key=P.key(item.url),old=known.get(key);
+    if(reviewed.has(key))return reviewed.get(key);
+    if(old?.articleChecked){
+     const lastDay=old.end||old.start||old.deadline;
+     return lastDay&&lastDay<today?{...old,isEvent:false}:old;
+    }
+    return readable(item)?{...item,isEvent:false}:item;
+   }).sort((a,b)=>Number(b.isEvent)-Number(a.isEvent)||Number(b.articleChecked||false)-Number(a.articleChecked||false)||
+    Number(known.has(P.key(a.url)))-Number(known.has(P.key(b.url)))||String(b.published).localeCompare(String(a.published))).slice(0,100);
+   let budget=12;
    for(let i=0;i<selected.length&&!cancelled;i++){
-    const item=selected[i],old=known.get(P.key(item.url));found++;if(old?.eventId||old&&!item.isEvent&&old.title===item.title&&old.text===item.text)continue;
+    const item=selected[i],old=known.get(P.key(item.url));found++;
+    if(old&&!item.isEvent&&!old.isEvent&&old.title===item.title&&old.text===item.text&&Boolean(old.articleChecked)===Boolean(item.articleChecked)&&old.error===(item.error||''))continue;
     const capture=item.isEvent&&budget>0;if(capture)budget--;
     const result=await api('news-item',{runId:begin.runId,item,capture});added+=result.added||0;$('newsStatus').textContent=`Обработано публикаций: ${i+1} / ${selected.length}. Добавлено событий: ${added}`;
    }

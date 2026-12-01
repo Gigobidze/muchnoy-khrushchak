@@ -1,0 +1,16 @@
+[build]
+  base = "bot"
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  directory = "functions"
+  node_bundler = "esbuild"
+
+[functions.scan]
+  schedule = "5 * * * *"
+
+[functions.notify]
+  schedule = "10 * * * *"

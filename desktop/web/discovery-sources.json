@@ -37,7 +37,7 @@
     "description": "Новости науки, образования и университетской жизни.",
     "kind": "website",
     "reader": "html",
-    "auto": false,
+    "auto": true,
     "evidence": "https://student.itmo.ru/ru/services/digital",
     "feedUrl": "https://news.itmo.ru/ru/",
     "scope": "itmo",
@@ -762,6 +762,21 @@
     "feedUrl": "https://tess.elixir-europe.org/events",
     "scope": "global",
     "verification": "Публичная страница организатора / сообщества",
+    "verifiedAt": "2026-12-01"
+  },
+  {
+    "id": "jinr-news",
+    "name": "Новости ОИЯИ",
+    "url": "https://www.jinr.ru/events-jinr/news-page/?category=news-ru",
+    "category": "Научные центры",
+    "description": "Новости и анонсы Объединённого института ядерных исследований.",
+    "kind": "website",
+    "reader": "html",
+    "auto": true,
+    "evidence": "https://www.jinr.ru/events-jinr/news-page/?category=news-ru",
+    "feedUrl": "https://www.jinr.ru/events-jinr/news-page/?category=news-ru",
+    "scope": "global",
+    "verification": "Официальная лента института",
     "verifiedAt": "2026-12-01"
   },
   {

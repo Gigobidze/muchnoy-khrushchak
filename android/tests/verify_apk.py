@@ -15,7 +15,7 @@ with zipfile.ZipFile(apk) as z:
             data=z.read(n)
             assert b'mobile.example.invalid' not in data and b'UI verification only' not in data,n
     sources=json.loads(z.read('assets/discovery-sources.json'))
-    assert len(sources)==52 and len([s for s in sources if s['scope']=='itmo'])==48
+    assert len(sources)==53 and len([s for s in sources if s['scope']=='itmo'])==48
     assert {'https://t.me/itmobiotech','https://t.me/CSNKOV','https://t.me/itmosno'} <= {s['url'] for s in sources}
     known_ids={e['id'] for e in seed['events']}
     assert all(all(event_id in known_ids for event_id in l.get('eventIds',[])) for l in seed['links'])

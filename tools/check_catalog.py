@@ -27,9 +27,10 @@ for event in seed['events']:
 print(f"PASS public catalog: {len(seed['events'])} cards, {len(seed['links'])} links; consistent files, valid references, no private profile, notes or keys.")
 
 a=read('desktop/web/discovery-sources.json');assert a==read('android/assets/discovery-sources.json')
-assert len(a)==52 and len([s for s in a if s['scope']=='itmo'])==48
+assert len(a)==53 and len([s for s in a if s['scope']=='itmo'])==48
+assert {'itmo-news', 'jinr-news'} <= {s['id'] for s in a if s['auto']}
 assert len({s['id'] for s in a})==len(a)
 assert {'https://t.me/itmobiotech','https://t.me/CSNKOV','https://t.me/itmosno'} <= {s['url'] for s in a}
 for name in ['news-parser.js','news-ui.js']:
     assert (root/'desktop/web'/name).read_bytes()==(root/'android/assets'/name).read_bytes()
-print('PASS synchronized parser, UI and 52 sources including all three supplied channels.')
+print('PASS synchronized parser, UI and 53 sources including university and research institute news.')

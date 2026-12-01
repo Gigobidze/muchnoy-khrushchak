@@ -42,6 +42,7 @@ android-tools/
 __pycache__/
 *.py[cod]
 node_modules/
+.netlify/
 .venv/
 venv/
 .gradle/

@@ -21,7 +21,7 @@ try:
   except HTTPError as error:response=error
   result=json.load(response);assert response.status==status,(action,response.status,result);checks+=1;return result
  assert req('state')['version']=='1.3.0'
- n=req('news-state',{});assert len(n['sources'])==52 and sum(s['scope']=='itmo' for s in n['sources'])==48 and len(n['config']['selected'])==8
+ n=req('news-state',{});assert len(n['sources'])==53 and sum(s['scope']=='itmo' for s in n['sources'])==48 and len(n['config']['selected'])==10 and n['config']['eventMode']=='all'
  req('news-source-add',dict(name='Forbidden',url='https://127.0.0.1/'),400)
  req('news-source-add',dict(name='Private channel',url='https://t.me/+invite'),400)
  custom=req('news-source-add',dict(name='Fixture RSS',url='https://example.org/rss',reader='rss',scope='global'))['id']
@@ -33,6 +33,7 @@ try:
  assert req('news-begin',dict(force=True))['reason']=='running'
  req('news-fetch',dict(runId='wrong',sourceId='itmo-events'),400)
  req('news-fetch',dict(runId=run['runId'],sourceId='itmo-root-tg'),400)
+ req('news-fetch',dict(runId=run['runId'],sourceId=custom,articleUrl='https://example.net/news/1'),400)
  item=dict(url='https://example.org/news/fixture',title='Bioinformatics Hackathon fixture 2027',text='Applications open.',published='2026-12-01T10:00:00Z',sourceId=custom,isEvent=True,eventUrl='')
  result=req('news-item',dict(runId=run['runId'],item=item,capture=False));assert not result['eventId'] and result['added']==0
  assert len(req('state')['events'])==93
@@ -41,6 +42,14 @@ try:
  telegram=dict(url='https://t.me/itmobiotech/999999',title='Bio Hackathon 2027',text='Undergraduate students aged 18 or over. Participation is free. Teams of 3 students.',sourceId='itmo-biotech-tg',isEvent=True)
  t=req('news-item',dict(runId=run['runId'],item=telegram,capture=True));assert t['eventId'] and not t['error']
  e=next(e for e in req('state')['events'] if e['id']==t['eventId']);assert 'Undergraduate' in e['facts']['audience']['text'] and e['facts']['audience']['url']==telegram['url']
+ seminar=dict(url='https://t.me/itmobiotech/999998',title='Научный семинар',text='Приглашаем студентов на научный семинар.',
+              sourceId='itmo-biotech-tg',isEvent=True,articleChecked=True,eventType='seminar',
+              start='2027-01-08',end='2027-01-09',deadline='2026-12-20',published='2026-12-01T10:00:00Z')
+ s=req('news-item',dict(runId=run['runId'],item=seminar,capture=True));assert s['added']==1
+ e=next(e for e in req('state')['events'] if e['id']==s['eventId'])
+ assert (e['type'],e['start'],e['end'],e['deadline'])==('seminar','2027-01-08','2027-01-09','2026-12-20')
+ assert all(e['facts'][field]['url']==seminar['url'] for field in ('type','dates','deadline'))
+ assert req('news-item',dict(runId=run['runId'],item=seminar,capture=True))['added']==0
  added=0
  if '--live' in sys.argv:
   response=req('news-fetch',dict(runId=run['runId'],sourceId='itmo-events'));assert 'events/' in response['body']

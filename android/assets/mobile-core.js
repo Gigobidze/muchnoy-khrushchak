@@ -42,7 +42,7 @@ async function normalize(raw,allowed=null){
  e.facts=f;e.summary=short(e.summary,1800);e.organizer=short(e.organizer,250);e.edition=short(e.edition,120);e.note=short(e.note,2000);e.deadlineTime=short(e.deadlineTime,100);
  e.topics=[...new Set((e.topics||[]).filter(t=>TOPICS.includes(t)))];e.audience=[...new Set((e.audience||[]).filter(t=>LEVELS.includes(t)))];
  for(const k of ['start','end','deadline'])e[k]=datePart(e[k]);
- if(!['online','offline','hybrid','unknown'].includes(e.format))e.format='unknown';if(!['free','paid','unknown'].includes(e.price))e.price='unknown';if(!['hackathon','olympiad','competition','education'].includes(e.type))e.type='competition';
+ if(!['online','offline','hybrid','unknown'].includes(e.format))e.format='unknown';if(!['free','paid','unknown'].includes(e.price))e.price='unknown';if(!['hackathon','olympiad','competition','education','conference','seminar','event'].includes(e.type))e.type='competition';
  if(!['candidate','partial','ai','checked'].includes(e.status))e.status='candidate';
  if(allowed){if(!f.dates.url)e.start=e.end='';if(!f.deadline.url)e.deadline=e.deadlineTime='';if(!f.price.url)e.price='unknown';if(!f.format.url)e.format='unknown';if(!f.audience.url)e.audience=[];}
  e.id=await identity(e.sources[0].url+'#'+e.edition);return e;
@@ -173,5 +173,5 @@ class MobileCore{
   throw Error('Команда не поддерживается.');
  }
 }
-scope.KhrushchakCore={MobileCore,FIELDS,safeUrl,linkKey,extractedLinks,clean,tags,identity,normalize,parseHtml,responseText,responseSources,schema};
+scope.KhrushchakCore={MobileCore,FIELDS,safeUrl,linkKey,extractedLinks,clean,tags,identity,normalize,parseHtml,responseText,responseSources,schema,datePart};
 })(globalThis);

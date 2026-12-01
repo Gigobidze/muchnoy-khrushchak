@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const topics = { biology: 'Биология', bioinformatics: 'Биоинформатика', ecology: 'Экология', biotech: 'Биотехнологии', other: 'Другие области' };
-const types = { hackathon: 'Хакатон', olympiad: 'Олимпиада', competition: 'Конкурс', education: 'Школа / интенсив' };
+const types = { hackathon: 'Хакатон', olympiad: 'Олимпиада', competition: 'Конкурс', education: 'Школа / интенсив', conference: 'Конференция', seminar: 'Семинар / лекция', event: 'Мероприятие' };
 const formats = { online: 'Онлайн', offline: 'Оффлайн', hybrid: 'Гибрид', unknown: 'Формат не указан' };
 const levels = { school: 'Школьники', bachelor: 'Бакалавриат', master: 'Магистратура', phd: 'PhD', open: 'Без требования к ступени' };
 const labels = { description: 'Что делать', type: 'Тип мероприятия', audience: 'Для кого', eligibility: 'Условия допуска', dates: 'Когда проходит', deadline: 'Приём заявок', price: 'Стоимость участия', participants: 'Число участников', teamSize: 'Размер команды', format: 'Формат и этапы', location: 'Место проведения', flight: 'Перелёт / проезд', accommodation: 'Проживание', meals: 'Питание', otherCosts: 'Другие расходы', certificate: 'Сертификаты и награды', reputation: 'Репутация и охват' };
