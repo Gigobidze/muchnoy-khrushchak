@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import '../assets/news-parser.js';
+const P=globalThis.KhrushchakNewsParser,now=Date.parse('2026-12-01T10:00:00Z');
+const rss={id:'rss',name:'Science feed',url:'https://example.org/',feedUrl:'https://example.org/rss',reader:'rss'};
+const r=P.parse(`<?xml version="1.0"?><rss><channel><item><title><![CDATA[Bio Hackathon 2027: applications open]]></title><link>https://example.org/hack?utm_source=feed&amp;id=1</link><description><![CDATA[<p>Register now. Teams of 3 students.</p>]]></description><pubDate>Mon, 30 Nov 2026 10:00:00 GMT</pubDate></item><item><title>Winners announced: competition results</title><link>https://example.org/results</link><description>Results of the competition</description></item></channel></rss>`,rss,'competitions',now);
+assert.equal(r.length,2);assert.equal(r[0].url,'https://example.org/hack?id=1');assert.equal(r[0].isEvent,true);assert.equal(r[1].isEvent,false);assert.equal(r[0].published,'2026-11-30T10:00:00.000Z');
+const atom=P.parse(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Ecology Challenge 2027</title><link rel="self" href="https://example.org/entry.xml"/><link href="https://example.org/challenge" rel="alternate"/><published>2026-11-30T10:00:00Z</published><summary>Apply now</summary></entry></feed>`,rss,'competitions',now);assert.equal(atom[0].url,'https://example.org/challenge');
+assert.throws(()=>P.parse('<!DOCTYPE rss [<!ENTITY x SYSTEM="file:///private">]><rss/>',rss),/сущности/);
+const tg={id:'tg',name:'ITMO channel',url:'https://t.me/itmo_test',feedUrl:'https://t.me/s/itmo_test',reader:'telegram'};
+const preview=`<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message" data-post="itmo_test/15"><div class="tgme_widget_message_text js-message_text">Bio hackathon 2027! Register now at <a href="https://itmo.events/events/123?utm_source=tg">регистрация</a></div><time datetime="2026-11-30T10:00:00Z"></time></div></div><div class="tgme_widget_message_wrap"><div data-post="itmo_test/16"><div class="tgme_widget_message_text">Научные интервью. Мы рассказываем про конкурсы прошлых лет.</div></div></div>`;
+const t=P.parse(preview,tg,'competitions',now);assert.equal(t.length,2);assert.equal(t[0].url,'https://t.me/itmo_test/15');assert.equal(t[0].eventUrl,'https://itmo.events/events/123');assert.equal(t[0].isEvent,true);assert.equal(t[1].isEvent,false);assert.equal(P.key('https://t.me/s/itmo_test/15?utm_source=x'),P.key(t[0].url));
+assert.equal(P.isEvent({...t[0],published:'2025-01-01'},'competitions',now),false);assert.throws(()=>P.parse('<title>Just a moment</title>',rss),/браузере/);assert.throws(()=>P.parse('<title>Telegram</title>',tg),/недоступны/);
+assert.equal(P.url('javascript:alert(1)',rss.url),'');assert.equal(P.url('https://user:pass@example.org/'),'');
+assert.equal(P.parse('<a href="https://example.org/events/1">Bio Hackathon 2024</a>',{...rss,reader:'html'},'competitions',now).length,0);
+console.log('PASS parser: feeds, dates, archives, safe URLs and Telegram links');
