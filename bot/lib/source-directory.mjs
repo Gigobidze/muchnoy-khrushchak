@@ -1,4 +1,5 @@
 import existing from '../../desktop/web/discovery-sources.json' with { type: 'json' };
+import { northGermany } from './north-germany.mjs';
 
 export const organizations = {
   itmo: 'ИТМО (ITMO)',
@@ -25,6 +26,26 @@ export const organizations = {
   elixir: 'ELIXIR',
   mlh: 'Major League Hacking',
   other: 'Другие источники',
+  ...Object.fromEntries(northGermany.map(source => [source.organization, source.name])),
+};
+
+export const cities = {
+  hamburg: 'Гамбург', lueneburg: 'Люнебург', moscow: 'Москва', petersburg: 'Санкт-Петербург',
+  kazan: 'Казань', sirius: 'Сириус', dubna: 'Дубна', astana: 'Астана', helsinki: 'Хельсинки',
+  goettingen: 'Гёттинген', yerevan: 'Ереван', tbilisi: 'Тбилиси', cambridge: 'Кембридж (США)', stanford: 'Стэнфорд',
+};
+export const regions = { europe: 'Европа', asia: 'Азия', cis: 'СНГ', northAmerica: 'Северная Америка' };
+const organizationCities = {
+  itmo: 'petersburg', almazov: 'petersburg', msu: 'moscow', hse: 'moscow', skoltech: 'moscow', mgimo: 'moscow',
+  kfu: 'kazan', sirius: 'sirius', jinr: 'dubna', nu: 'astana', helsinki: 'helsinki', goettingen: 'goettingen',
+  ysu: 'yerevan', aua: 'yerevan', tsu: 'tbilisi', ilia: 'tbilisi', mit: 'cambridge', stanford: 'stanford',
+  ...Object.fromEntries(northGermany.map(source => [source.organization, source.city])),
+};
+const regionCities = {
+  europe: ['hamburg', 'lueneburg', 'moscow', 'petersburg', 'kazan', 'sirius', 'dubna', 'helsinki', 'goettingen', 'tbilisi'],
+  asia: ['astana', 'yerevan', 'tbilisi'],
+  cis: ['moscow', 'petersburg', 'kazan', 'sirius', 'dubna', 'astana', 'yerevan'],
+  northAmerica: ['cambridge', 'stanford'],
 };
 
 const existingOrganizations = {
@@ -83,7 +104,19 @@ export const sourceDirectory = [
     ...source, organization: source.scope === 'itmo' ? 'itmo' : existingOrganizations[source.id] ?? 'other',
   })),
   ...sources,
+  ...northGermany,
 ];
+
+export function sourceCity(organization) { return organizationCities[organization]; }
+
+const bySourceId = new Map(sourceDirectory.map(source => [source.id, source]));
+export function matchesSourceScope(item, scopes) {
+  const organization = bySourceId.get(item.sourceId)?.organization;
+  const city = sourceCity(organization);
+  return scopes.some(scope =>
+    scope === 'org:' + organization || scope === 'city:' + city ||
+    (scope.startsWith('region:') && regionCities[scope.slice(7)]?.includes(city)));
+}
 
 const defaultIds = [
   'itmo-events', 'itmo-announces', 'itmo-biotech-tg', 'msu-lomonosov', 'hse-events', 'nu-events',
@@ -91,16 +124,17 @@ const defaultIds = [
   'tg-studygrants', 'tg-sci-career', 'tg-blastim', 'tg-biotech-deal', 'tg-worldabroad',
   'skoltech-events', 'almazov-tg', 'mgimo-tg', 'kfu-events', 'sirius-events',
   'ysu-events', 'aua-events', 'tsu-events', 'ilia-events', 'mit-online', 'stanford-online',
+  ...northGermany.filter(source => source.reader).map(source => source.id),
 ];
 
 export const sourceBatchSize = 10;
-const sourceBatchCount = 3;
+const sourceBatchCount = 5;
 
 export function selectedSources(value) {
   const ids = value?.trim() ? [...new Set(value.split(',').map(id => id.trim()).filter(Boolean))] : defaultIds;
   const chosen = ids.map(id => sourceDirectory.find(source => source.id === id && source.reader));
   if (!ids.length || ids.length > sourceBatchCount * sourceBatchSize || chosen.some(source => !source)) {
-    throw new Error('BOT_SOURCE_IDS: укажите до 30 идентификаторов читаемых лент.');
+    throw new Error('BOT_SOURCE_IDS: укажите до 50 идентификаторов читаемых лент.');
   }
   return chosen;
 }

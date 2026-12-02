@@ -30,10 +30,11 @@
   ['hackathon',/хакатон|hackathon|\bhack@/i],
   ['olympiad',/олимпиад|\bolympiad/i],
   ['competition',/конкурс|чемпионат|турнир|\b(?:challenge|competition|contest)\b/i],
-  ['conference',/конференц|симпозиум|научн\S*\s+форум|\b(?:conference|symposium|congress)\b/i],
-  ['seminar',/семинар|вебинар|воркшоп|лекци[яиюй]|лекци[её]й|мастер.класс|\b(?:seminar|webinar|workshop|lecture|colloquium)\b/i],
+  ['conference',/конференц|симпозиум|научн\S*\s+форум|\b(?:conference|sympo[sz]ium|congress|tagung|konferenz|kongress)\b/i],
+  ['seminar',/семинар|вебинар|воркшоп|лекци[яиюй]|лекци[её]й|мастер.класс|\b(?:seminar|webinar|workshop|lecture|colloquium|vortrag|kolloquium)\b|vorlesung/i],
   ['education',/(?:летн|зимн|научн|образовательн)\S*\s+(?:школ|сесси)|интенсив|\b(?:summer|winter) school\b/i],
-  ['event',/фестивал|день открыт[ыо]х дверей|кругл\S*\s+стол|заседани|выставк|мероприяти|встреч[аиуе]\s+(?:молодых|с\s+уч[её]н)|\b(?:festival|open day|meetup|roundtable|exhibition)\b/i]
+  ['open-day',/д(?:ень|ни|ня)\s+открытых дверей|tag(?:e)? der offenen t[üu]r|hochschulinformationstag|studieninfotag|schnuppertag|\b(?:unitag|open days?|open house|campus day)\b/i],
+  ['event',/фестивал|кругл\S*\s+стол|заседани|выставк|мероприяти|встреч[аиуе]\s+(?:молодых|с\s+уч[её]н)|\b(?:festival|meetup|roundtable|exhibition)\b/i]
  ];
  const competitive=new Set(['hackathon','olympiad','competition']);
  function eventType(text){
@@ -45,11 +46,11 @@
   return type;
  }
  const archive=/подв[её]л[аи]? итоги|подвели итоги|по итогам|итоги (?:конкурса|хакатона|олимпиады)|победител|приз[её]р|лауреат|завершил[аои]?[сc][ья]|состоял[аои]?[сc][ья]|прош[её]л[аои]?|winners announced|competition results|took place|was held|has concluded/i;
- const cancelled=/отмен[её]н[аоы]?|не состоится|is cancelle?d|has been cancelle?d/i;
+ const cancelled=/отмен[её]н[аоы]?|не состоится|is cancelle?d|has been cancelle?d|abgesagt|verschoben|fällt aus/i;
  const announcement=/открыт.{0,30}(?:регистрац|при[её]м)|регистрац.{0,30}открыт|продолжается регистрац|подать заяв|при[её]м заяв|приглаша(?:ем|ет|ют|ются)|пройд[её]т|состоится|будет провед[её]н|регистрация до|register now|applications? (?:are )?open|call for|apply now|will (?:take place|be held)|takes? place on|join us|upcoming/i;
  const deadlineCue=/дедлайн|(?:регистрац|заяв|при[её]м).{0,100}?(?:до|по)\s|(?:конец|окончание|закрытие)\s+(?:регистрац|при[её]ма заяв)|регистрац\S*\s+(?:закрывается|заканчивается)|applications? close|registration (?:closes|ends)|(?:registration|applications?).{0,120}?(?:until|through)\s|(?:apply|register) by|deadline/i;
  const registrationStart=/старт\s+(?:регистрац|при[её]ма заяв)|(?:начало|открытие)\s+(?:регистрац|при[её]ма заяв)|(?:регистрац\S*|при[её]м заявок)\s*[:—-]?\s*(?:(?:открывается|начинается|стартует|откроется|начн[её]тся)\s*(?:с\s+)?|(?:будет открыт[ао]?\s+)?с\s+)|(?:registration|applications?)\s+(?:opens?|starts?|begins?|from)\b/i;
- const eventDateCue=/пройд[её]т|состоится|будет провед[её]н|дат[аы] проведения|(?:^|\s)когда\s*:|will (?:take place|be held)|takes? place|event dates?/i;
+ const eventDateCue=/пройд[её]т|состоится|будет провед[её]н|дат[аы] проведения|(?:^|\s)когда\s*:|will (?:take place|be held)|takes? place|event dates?|findet.{0,90}statt|(?:datum|wann|termin)\s*:/i;
  const months='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
  const englishMonths='january february march april may june july august september october november december'.split(' ');
  function isoDay(value){
@@ -218,7 +219,7 @@
    for(const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)){
     const href=url(attr(m[1],'href'),base),title=clean(m[2]);if(!href||title.length<12||title.length>500||key(href)===key(base))continue;
     const u=new URL(href);if(/\.(pdf|jpg|png|svg|zip)$/i.test(u.pathname)||/privacy|policy|login|sign.?in|calendar.google/i.test(href))continue;
-    const specific=/\/(?:news|novosti|posts?|articles?|announce(?:ments?)?|anonsy?|events?|calendar)\/[^/]+(?:\/|$)|\/20\d\d\/\d\d\/[^/]+/i.test(u.pathname)||/^\?(?:p|news_id|event_id)=\d+$/.test(u.search);
+    const specific=/\/(?:news|novosti|posts?|articles?|announce(?:ments?)?|anonsy?|events?|calendar|veranstaltungen|termine?|aktuelles|meldungen|pressemitteilungen|veranstaltungskalender)\/[^/]+(?:\/|$)|\/20\d\d\/\d\d\/[^/]+/i.test(u.pathname)||/^\?(?:p|news_id|event_id|event)=\d+$/.test(u.search);
     const heading=/<h[1-6]\b/i.test(m[2]);
     if(!specific&&!(eventType(title)&&(/20\d{2}/.test(title)||heading))&&!(heading&&canReadArticle(href,source)))continue;
     if(/^(?:все (?:новости|события)|all (?:news|events)|подробнее|читать далее|register|registration|sign up|contact|privacy)$/i.test(title))continue;

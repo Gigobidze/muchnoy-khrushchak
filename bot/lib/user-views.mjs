@@ -20,12 +20,16 @@ export function personalView(state, status = '') {
 export function facetsView(filters, field) {
   if (!field) {
     return view(bold('Фильтры карточек'), [
-      ...Object.entries(facetLabels).map(([key, title]) => action(title + (filters[key] ? ' · ' + facets[key][filters[key]] : ''), 'facet:' + key)),
+      ...Object.entries(facetLabels).map(([key, title]) => {
+        const selected = [].concat(filters[key] ?? []).map(value => facets[key][value]).filter(Boolean);
+        return action(title + (selected.length ? ' · ' + clip(selected.join(', '), 42) : ''), 'facet:' + key);
+      }),
       [button('Сбросить', 'facet:clear'), catalogButton()],
     ]);
   }
+  const selected = [].concat(filters[field] ?? []);
   const choices = Object.entries(facets[field]).map(([value, name]) =>
-    button((filters[field] === value ? '✓ ' : '') + name, 'facet:' + field + ':' + value));
+    button((selected.includes(value) ? '✓ ' : '') + name, 'facet:' + field + ':' + value));
   const rows = Array.from({ length: Math.ceil(choices.length / 2) }, (_, index) => choices.slice(index * 2, index * 2 + 2));
   return view(bold(facetLabels[field]), [...rows, action('Любое значение', 'facet:' + field + ':all'), action('‹ К фильтрам', 'facets')]);
 }
@@ -103,9 +107,19 @@ export function exportView() {
   ]);
 }
 
-export function sourceGroupsView(groups) {
-  return view('🗂 ' + bold('Источники по организациям') + '\n\nВыбери университет или организацию, чтобы открыть его сайты и каналы.', [
-    ...groups.map(group => action(group.name + ' · ' + group.items.length, 'directory:' + group.id + ':0')),
+export function sourceGroupsView(groups, local, requestedPage = 0) {
+  const pageSize = 12;
+  const pages = Math.max(1, Math.ceil(groups.length / pageSize));
+  const page = Math.min(requestedPage, pages - 1);
+  const route = 'directory:' + (local ? 'city-' + local.id : 'all') + ':';
+  return view('🗂 ' + bold(local?.name ?? 'Источники по организациям') + '\n\nВыбери организацию, чтобы открыть сайты и каналы.', [
+    ...(local ? [[button('Подписаться на город', 'subs:city:0:' + local.id + ':on')]]
+      : [[button('Гамбург', 'directory:city-hamburg:0'), button('Люнебург', 'directory:city-lueneburg:0')]]),
+    ...groups.slice(page * pageSize, (page + 1) * pageSize)
+      .map(group => action(clip(group.name, 49) + ' · ' + group.items.length, 'directory:' + group.id + ':0')),
+    [page > 0 && button('‹ Назад', route + (page - 1)),
+      page + 1 < pages && button('Дальше ›', route + (page + 1))].filter(Boolean),
+    ...(local ? [[button('‹ Все организации', 'sources')]] : []),
     [button('★ Сохранённые', 'directory:star:0'), button('＋ Мои источники', 'custom')],
     [button('Настройка автосбора', 'source-help'), menuButton()],
   ]);
@@ -126,7 +140,7 @@ export function customSourceView(source, status = '') {
   ]);
 }
 
-export function linkDirectoryView(items, group, requestedPage, state, title, monitored = new Set()) {
+export function linkDirectoryView(items, group, requestedPage, state, title, monitored = new Set(), city = '') {
   const pages = Math.max(1, Math.ceil(items.length / 6));
   const page = Math.min(requestedPage, pages - 1);
   const sections = items.slice(page * 6, (page + 1) * 6);
@@ -138,6 +152,8 @@ export function linkDirectoryView(items, group, requestedPage, state, title, mon
       group !== 'news' && button(state.sources.includes(item.id) ? '★' : '☆', ['source-star', item.id, group, page].join(':')),
     ].filter(Boolean)),
     [page > 0 && button('‹ Назад', route + (page - 1)), page + 1 < pages && button('Дальше ›', route + (page + 1))].filter(Boolean),
-    group === 'news' ? [catalogButton(), menuButton()] : [button('‹ Организации', 'sources'), menuButton()],
+    ...(marker && group !== 'star' ? [[button('Подписаться на новости', 'subs:org:0:' + group + ':on')]] : []),
+    group === 'news' ? [catalogButton(), menuButton()] :
+      [button('‹ Организации', city ? 'directory:city-' + city + ':0' : 'sources'), menuButton()],
   ]);
 }

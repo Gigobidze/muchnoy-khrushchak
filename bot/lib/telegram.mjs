@@ -3,11 +3,12 @@ import { upcoming } from './catalog.mjs';
 import { readRecord, updateSubscriptions } from './storage.mjs';
 import { fitsFacets } from './personal.mjs';
 import { isRelevantAnnouncement } from './relevance.mjs';
+import { matchesSourceScope } from './source-directory.mjs';
+import { changeSubscription, subscriptionsAction, subscriptionView } from './subscriptions.mjs';
 import { cardAction, cardCollection, extraAction, personalInput, workspaceView } from './workspace.mjs';
 import { catalogView, decodeAction, digestView, eventView, filtersView, homeView, labels, registrationFilterView,
   searchInputView, searchPrompt, searchResultsView, sourcesHelpView } from './views.mjs';
 
-const subscriberLimit = 24;
 export const updateTypes = ['message', 'callback_query'];
 
 export const commands = [
@@ -137,24 +138,6 @@ function commandFrom(message) {
   return { command: 'home' };
 }
 
-async function subscriptionView(store, chatId, enabled) {
-  const cursor = enabled ? (await readRecord(store, 'catalog'))?.data.sequence ?? 0 : 0;
-  const joined = enabled ? randomUUID() : null;
-  return updateSubscriptions(store, subscriptions => {
-    const subscribed = Boolean(subscriptions[chatId]);
-    if (enabled === subscribed) return {
-      changed: false,
-      value: homeView(subscribed, enabled ? 'Рассылка уже включена.' : 'Рассылка отключена.'),
-    };
-    if (enabled && Object.keys(subscriptions).length >= subscriberLimit) return {
-      changed: false, value: homeView(false, 'Список подписчиков заполнен. Анонсы доступны в каталоге.'),
-    };
-    if (enabled) subscriptions[chatId] = { cursor, joined };
-    else delete subscriptions[chatId];
-    return { changed: true, value: homeView(enabled, enabled ? 'Рассылка включена.' : 'Рассылка отключена.') };
-  });
-}
-
 async function resolveView(action, store, sources, chatId, client) {
   const { command, filter = 'all', page = 0, registration = 'all' } = action;
   switch (command) {
@@ -162,12 +145,20 @@ async function resolveView(action, store, sources, chatId, client) {
     case 'input': return workspaceView(action, store, sources, chatId, client);
     case 'card': return cardAction(action, store, chatId);
     case 'search': return searchInputView();
-    case 'filters': return filtersView(registration);
+    case 'filters': return filtersView(registration, filter);
     case 'registration': return registrationFilterView(filter);
     case 'sources': return workspaceView({ command: 'workspace', value: 'sources' }, store, sources, chatId, client);
     case 'source-help': return sourcesHelpView();
     case 'sub:on':
-    case 'sub:off': return subscriptionView(store, chatId, command === 'sub:on');
+    case 'sub:off': {
+      const result = await changeSubscription(store, chatId, command === 'sub:on' ? 'all' : 'off');
+      return homeView(Boolean(result.subscriber), result.message);
+    }
+    case 'subscriptions': {
+      const result = action.change ? await changeSubscription(store, chatId, action)
+        : { subscriber: (await readRecord(store, 'subscriptions'))?.data[chatId] };
+      return subscriptionView(result.subscriber, sources, action, result.message);
+    }
     case 'catalog':
     case 'find':
     case 'event': {
@@ -208,7 +199,7 @@ export async function answerUpdate(update, store, sources, client) {
   const id = message?.chat?.id;
   if (message?.chat?.type !== 'private' || !Number.isSafeInteger(id) || id <= 0) return;
   if (callback && (callback.from?.id !== id || typeof callback.id !== 'string')) return;
-  const action = callback ? decodeAction(callback.data) ?? extraAction(callback.data) : commandFrom(message);
+  const action = callback ? decodeAction(callback.data) ?? subscriptionsAction(callback.data) ?? extraAction(callback.data) : commandFrom(message);
   if (callback) await client.acknowledge(callback.id);
   if (!action) return;
   const screen = await resolveView(action, store, sources, id, client);
@@ -226,21 +217,25 @@ export async function deliverNews(store, send, now = Date.now()) {
     readRecord(store, 'catalog'), readRecord(store, 'subscriptions'),
   ]);
   if (!catalogRecord || !subscriptionsRecord) return 0;
-  const { events, sequence } = catalogRecord.data;
+  const { events, sequence, news = [], newsSequence = 0 } = catalogRecord.data;
   const subscribers = Object.entries(subscriptionsRecord.data)
-    .filter(([, subscriber]) => subscriber.cursor < sequence);
+    .filter(([, subscriber]) => subscriber.cursor < sequence || (subscriber.scopes?.length && (subscriber.newsCursor ?? 0) < newsSequence));
   const active = upcoming(events.filter(isRelevantAnnouncement), now);
   const updates = [];
   let delivered = 0;
   for (let offset = 0; offset < subscribers.length; offset += 8) {
     await Promise.all(subscribers.slice(offset, offset + 8).map(async ([id, subscriber]) => {
-      const events = active.filter(event => event.sequence > subscriber.cursor);
+      const scopes = subscriber.scopes ?? [];
+      const events = active.filter(event => event.sequence > subscriber.cursor && (!scopes.length || matchesSourceScope(event, scopes)));
+      const eventUrls = new Set(events.flatMap(event => [event.url, event.eventUrl]));
+      const headlines = scopes.length ? news.filter(item => item.sequence > (subscriber.newsCursor ?? 0) &&
+        !eventUrls.has(item.url) && matchesSourceScope(item, scopes)) : [];
       try {
-        if (events.length) {
-          await send(Number(id), digestView(events));
+        if (events.length || headlines.length) {
+          await send(Number(id), digestView(events, headlines));
           delivered++;
         }
-        updates.push({ id, joined: subscriber.joined, cursor: sequence });
+        updates.push({ id, joined: subscriber.joined, cursor: sequence, newsCursor: newsSequence });
       } catch (error) {
         if (error.code === 403) updates.push({ id, joined: subscriber.joined, blocked: true });
         else console.warn('Telegram delivery will be retried:', error.code ?? 'network');
@@ -254,7 +249,10 @@ export async function deliverNews(store, send, now = Date.now()) {
         const current = subscriptions[update.id];
         if (current?.joined !== update.joined) continue;
         if (update.blocked) delete subscriptions[update.id];
-        else current.cursor = Math.max(current.cursor, update.cursor);
+        else {
+          current.cursor = Math.max(current.cursor, update.cursor);
+          if (current.scopes?.length) current.newsCursor = Math.max(current.newsCursor ?? 0, update.newsCursor);
+        }
         changed = true;
       }
       return { changed };

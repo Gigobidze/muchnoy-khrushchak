@@ -7,7 +7,8 @@ import { matchesRegistration, registrationStatus } from '../lib/registration.mjs
 import { inspectDetails, seedCards } from '../lib/event-data.mjs';
 import { cardCollection } from '../lib/workspace.mjs';
 import { isRelevantAnnouncement } from '../lib/relevance.mjs';
-import { groupedSources, sourceBatchSize, sourceDirectory } from '../lib/source-directory.mjs';
+import { groupedSources, matchesSourceScope, sourceBatchSize, sourceDirectory } from '../lib/source-directory.mjs';
+import { changeSubscription } from '../lib/subscriptions.mjs';
 import { fitsFacets } from '../lib/personal.mjs';
 import { eventTopics } from '../lib/topics.mjs';
 import { parseUniversityCalendar } from '../lib/university-calendars.mjs';
@@ -110,8 +111,11 @@ test('successful catalog reads continue when an article redirects outside the so
 
 test('default tracking covers the requested organizations and fits the scheduled batches', () => {
   const active = selectedSources();
-  assert.equal(active.length, 26);
-  assert(active.length <= 3 * sourceBatchSize);
+  assert(active.length <= 5 * sourceBatchSize);
+  assert(sourceDirectory.filter(item => item.city === 'hamburg').length >= 60);
+  for (const id of ['uhh-local', 'tuhh-local', 'desy-local', 'leuphana-local', 'ikgn-local']) {
+    assert(active.some(source => source.id === id), id);
+  }
   const groups = groupedSources(sourceDirectory);
   assert.equal(groups.find(group => group.id === 'itmo').items.length, 48);
   assert.equal(active.filter(item => item.organization === 'itmo').length, 3);
@@ -314,7 +318,14 @@ test('inline navigation edits the same message, filters, opens details, searches
   assert(buttons(requests.at(-1)).some(button => button.callback_data === 'catalog:all:1'));
 
   await click('filters');
-  assert(buttons(requests.at(-1)).some(button => button.callback_data === 'catalog:hackathon:0'));
+  const choose = title => click(buttons(requests.at(-1)).find(button => button.text === title).callback_data);
+  await choose('Конференции');
+  await choose('Семинары');
+  assert(buttons(requests.at(-1)).some(button => button.text === '✓ Конференции'));
+  assert(buttons(requests.at(-1)).some(button => button.text === '✓ Семинары'));
+  await choose('Показать');
+  assert.match(requests.at(-1).body.text, /Конференции, Семинары/);
+  assert(buttons(requests.at(-1)).some(button => button.callback_data === 'catalog:mc:1'));
   await click('catalog:seminar:0');
   assert.equal(buttons(requests.at(-1)).filter(button => button.callback_data.startsWith('event:')).length, 1);
   await click('registration:seminar');
@@ -325,6 +336,9 @@ test('inline navigation edits the same message, filters, opens details, searches
   assert(buttons(requests.at(-1)).some(button => button.callback_data === 'source-help'));
   assert(buttons(requests.at(-1)).some(button => button.text === 'ИТМО (ITMO) · 48'));
   assert(buttons(requests.at(-1)).every(button => !button.url));
+  await click('directory:city-lueneburg:0');
+  assert(buttons(requests.at(-1)).some(button => button.callback_data === 'directory:leuphana:0'));
+  assert(buttons(requests.at(-1)).some(button => button.callback_data === 'subs:city:0:lueneburg:on'));
   await click('directory:itmo:0');
   assert.match(requests.at(-1).body.text, /Страница 1 из 8/);
   assert(buttons(requests.at(-1)).some(button => button.callback_data === 'directory:itmo:1'));
@@ -343,6 +357,47 @@ test('inline navigation edits the same message, filters, opens details, searches
   assert(buttons(requests.at(-1)).some(button => button.callback_data === 'sub:on'));
   await click('catalog:unknown:0');
   assert.equal(requests.at(-1).method, 'answerCallbackQuery');
+});
+
+test('city, organization and region subscriptions deliver matching announcements and news once', async () => {
+  const store = memoryStore();
+  await store.setJSON('catalog', { events: [], sequence: 10, news: [], newsSequence: 4 });
+  const subscribe = (dimension, key) => changeSubscription(store, 15, { dimension, key, change: 'on' });
+  await subscribe('org', 'uhh');
+  await subscribe('city', 'hamburg');
+  await subscribe('region', 'europe');
+  assert(matchesSourceScope({ sourceId: 'nu-events' }, ['region:asia', 'region:cis']));
+  assert(!matchesSourceScope({ sourceId: 'mit-online' }, ['region:europe']));
+  const openDay = {
+    title: 'Tag der offenen Tür', type: 'open-day', sequence: 11,
+    start: future, sourceId: 'uhh-local', url: 'https://www.uni-hamburg.de/open-day.html',
+  };
+  await store.setJSON('catalog', {
+    events: [openDay, { ...openDay, sourceId: 'mit-online', sequence: 12, title: 'Open House MIT' }],
+    sequence: 12, newsSequence: 7, news: [
+      { ...openDay, sequence: 5 },
+      { title: 'Новости Leuphana', sourceId: 'leuphana-local', url: 'https://www.leuphana.de/news.html', sequence: 6 },
+      { title: 'Новости MIT', sourceId: 'mit-online', url: 'https://calendar.mit.edu/news.html', sequence: 7 },
+    ],
+  });
+  const deliveries = [];
+  assert.equal(await deliverNews(store, async (_id, screen) => deliveries.push(screen), now), 1);
+  assert.equal(await deliverNews(store, async (_id, screen) => deliveries.push(screen), now), 0);
+  assert.match(deliveries[0].text, /Tag der offenen Tür/);
+  assert.match(deliveries[0].text, /Новости Leuphana/);
+  assert.doesNotMatch(deliveries[0].text, /MIT/);
+  assert.equal(deliveries[0].text.match(/Tag der offenen Tür/g).length, 1);
+});
+
+test('German calendar retains an open day with its official date', () => {
+  const [source] = selectedSources('tuhh-local');
+  const html = '<div class="termin"><h2><a href="/visit">Tag der offenen Tür im Campus</a>' +
+    '<a href="/events/einzeln.php?id=15240" title="Einzelansicht"></a></h2>' +
+    '<p class="datum"><strong>05.12.2026</strong></p></div>';
+  const [event] = parseUniversityCalendar(html, source, Date.parse('2026-12-02T10:00:00Z'));
+  assert.equal(event.eventType, 'open-day');
+  assert.equal(event.start, '2026-12-05');
+  assert(isRelevantAnnouncement(event));
 });
 
 test('concurrent scheduled invocations share a lease', async () => {

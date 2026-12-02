@@ -1,6 +1,7 @@
 import { matchesRegistration, registrationStatus, registrationWindow } from './registration.mjs';
 import { educationLevels, formats, prices } from './personal.mjs';
 import { eventTopics, topics } from './topics.mjs';
+import { isOpenDay } from './relevance.mjs';
 
 export const labels = {
   hackathon: 'Хакатон',
@@ -10,6 +11,7 @@ export const labels = {
   seminar: 'Семинар / лекция',
   education: 'Школа / интенсив',
   event: 'Мероприятие',
+  'open-day': 'День открытых дверей',
 };
 
 const filters = {
@@ -20,7 +22,19 @@ const filters = {
   seminar: 'Семинары',
   competition: 'Конкурсы',
   education: 'Школы',
+  event: 'Другие мероприятия',
+  'open-day': 'Дни открытых дверей',
 };
+const categoryKeys = Object.keys(filters).filter(key => key !== 'all');
+const categoryBit = key => 1 << categoryKeys.indexOf(key);
+function categoryMask(value) {
+  if (value === 'all') return 0;
+  if (categoryKeys.includes(value)) return categoryBit(value);
+  if (!/^m[0-9a-f]{1,2}$/.test(value)) return -1;
+  const mask = Number.parseInt(value.slice(1), 16);
+  return mask > 0 && mask < (1 << categoryKeys.length) ? mask : -1;
+}
+const encodeCategories = mask => mask ? 'm' + mask.toString(16) : 'all';
 const registrationFilters = {
   all: 'Любой статус',
   open: 'Приём идёт',
@@ -106,31 +120,41 @@ export function homeView(subscribed, status) {
     [catalogButton(), searchButton()],
     [button('📚 Встроенная база', 'list:base:0'), button('📰 Новости', 'list:news:0')],
     [button('🗂 Источники', 'sources'), button('★ Личное', 'personal')],
-    [subscribed ? button('🔕 Отключить рассылку', 'sub:off') : button('🔔 Включить рассылку', 'sub:on')],
+    [button('🔔 Подписки', 'subscriptions'), subscribed ? button('🔕 Отключить', 'sub:off') : button('Все анонсы', 'sub:on')],
   ]);
 }
 
 export function catalogView(events, filter, requestedPage, registration = 'all', now = Date.now()) {
-  const matching = events.filter(event => (filter === 'all' || event.type === filter) && matchesRegistration(event, registration, now));
+  const mask = categoryMask(filter);
+  const categories = categoryKeys.filter(key => mask & categoryBit(key));
+  const matching = events.filter(event => (!mask || categories.includes(isOpenDay(event.title) ? 'open-day' : event.type)) &&
+    matchesRegistration(event, registration, now));
   const pageCount = Math.max(1, Math.ceil(matching.length / pageSize));
   const page = Math.min(requestedPage, pageCount - 1);
   const items = matching.slice(page * pageSize, (page + 1) * pageSize);
   const summary = filter === 'all' ? 'Страница ' + (page + 1) + ' из ' + pageCount
-    : filters[filter] + ' · страница ' + (page + 1) + ' из ' + pageCount;
+    : categories.map(key => filters[key]).join(', ') + ' · страница ' + (page + 1) + ' из ' + pageCount;
   const registrationLabel = registration === 'all' ? '' : '\nРегистрация: ' + bold(registrationFilters[registration]);
   return view('📅 ' + bold('Свежие анонсы') + '\n' + escaped(summary) + registrationLabel + '\n\n' +
     (items.length ? entries(items) : 'По этим фильтрам пока пусто.'), [
     ...detailButtons(items, filter, page, registration),
     [page > 0 && catalogButton(filter, page - 1, '‹ Назад', registration),
       page + 1 < pageCount && catalogButton(filter, page + 1, 'Дальше ›', registration)].filter(Boolean),
-    [button('☷ Категории', 'filters' + regSuffix(registration)), button('⏳ Регистрация', 'registration:' + filter)],
+    [button('☷ Категории', ['categories', filter, registration].join(':')), button('⏳ Регистрация', 'registration:' + filter)],
     [button('Фильтры карточек', 'facets'), searchButton(), menuButton()],
   ]);
 }
 
-export function filtersView(registration = 'all') {
-  const options = Object.entries(filters).map(([id, name]) => catalogButton(id, 0, name, registration));
-  return view('☷ ' + bold('Категории'), [[options[0]], options.slice(1, 3), options.slice(3, 5), options.slice(5), [menuButton()]]);
+export function filtersView(registration = 'all', filter = 'all') {
+  const mask = categoryMask(filter);
+  const options = categoryKeys.map(key => button(
+    (mask & categoryBit(key) ? '✓ ' : '') + filters[key],
+    ['categories', encodeCategories(mask ^ categoryBit(key)), registration].join(':'),
+  ));
+  return view('☷ ' + bold('Категории'), [
+    options.slice(0, 2), options.slice(2, 4), options.slice(4, 6), options.slice(6),
+    [catalogButton(filter, 0, 'Показать', registration), catalogButton('all', 0, 'Сбросить', registration)], [menuButton()],
+  ]);
 }
 
 export function registrationFilterView(filter) {
@@ -218,7 +242,7 @@ export function sourcesHelpView() {
     bold('Как добавить источник'),
     'Владелец бота добавляет общую ленту в <code>bot/lib/source-directory.mjs</code>. Личную ленту можно добавить через «Мои источники».',
     'Укажи уникальный <code>id</code>, название <code>name</code>, адрес <code>url</code> и адрес чтения <code>feedUrl</code>. Для страницы укажи <code>reader: html</code>, для RSS/Atom — <code>reader: rss</code>.',
-    'Добавь идентификаторы в <code>BOT_SOURCE_IDS</code> и опубликуй проект заново. Можно выбрать до 30 лент.',
+    'Добавь идентификаторы в <code>BOT_SOURCE_IDS</code> и опубликуй проект заново. Можно выбрать до 50 лент.',
   ].join('\n\n'), [[button('‹ К источникам', 'sources'), menuButton()]]);
 }
 
@@ -240,25 +264,36 @@ export function searchResultsView(events, query) {
   ]);
 }
 
-export function digestView(events) {
+export function digestView(events, news = []) {
   const items = events.slice(0, pageSize);
-  return view('🔔 ' + bold('Новые мероприятия') + '\n\n' + entries(items) +
+  const headlines = news.slice(0, pageSize);
+  const calendar = items.length ? bold('Новые мероприятия') + '\n\n' + entries(items) : '';
+  const articles = headlines.length ? bold('Новости из подписок') + '\n\n' + headlines.map(item =>
+    '• ' + escaped(clip(item.title, 105)) + ' · ' + escaped(clip(item.source, 45))).join('\n') : '';
+  return view('🔔 ' + [calendar, articles].filter(Boolean).join('\n\n') +
     (events.length > items.length ? '\n\nВ каталоге ещё ' + (events.length - items.length) + ' новых анонсов.' : ''), [
-    ...detailButtons(items, 'all', 0), [catalogButton(), button('🔕 Отписаться', 'sub:off')],
+    ...detailButtons(items, 'all', 0),
+    ...headlines.map(item => [urlButton('↗ ' + clip(item.title, 40), item.url)].filter(Boolean)),
+    ...(news.length > headlines.length ? [[button('Все новости', 'list:news:0')]] : []),
+    [catalogButton(), button('🔔 Подписки', 'subscriptions'), button('🔕 Отписаться', 'sub:off')],
   ]);
 }
 
 export function decodeAction(data) {
   if (typeof data !== 'string' || Buffer.byteLength(data) > 64) return null;
-  if (['home', 'filters', 'sources', 'source-help', 'search', 'sub:on', 'sub:off'].includes(data)) return { command: data };
-  const card = /^card:([1-9]\d{0,14}):(main|rules|costs|favorite|compare|note|calendar):([a-z]+):(\d{1,3}):([a-z]+)$/.exec(data);
-  if (card && Object.hasOwn(filters, card[3]) && Object.hasOwn(registrationFilters, card[5])) {
+  if (['home', 'filters', 'sources', 'source-help', 'search', 'sub:on', 'sub:off', 'subscriptions'].includes(data)) return { command: data };
+  const categories = /^categories:([a-z0-9-]+):([a-z]+)$/.exec(data);
+  if (categories && categoryMask(categories[1]) >= 0 && Object.hasOwn(registrationFilters, categories[2])) {
+    return { command: 'filters', filter: categories[1], registration: categories[2] };
+  }
+  const card = /^card:([1-9]\d{0,14}):(main|rules|costs|favorite|compare|note|calendar):([a-z0-9-]+):(\d{1,3}):([a-z]+)$/.exec(data);
+  if (card && categoryMask(card[3]) >= 0 && Object.hasOwn(registrationFilters, card[5])) {
     return { command: 'card', eventId: Number(card[1]), verb: card[2], filter: card[3], page: Number(card[4]), registration: card[5] };
   }
-  const menu = /^(filters|registration):([a-z]+)$/.exec(data);
+  const menu = /^(filters|registration):([a-z0-9-]+)$/.exec(data);
   if (menu?.[1] === 'filters' && Object.hasOwn(registrationFilters, menu[2])) return { command: menu[1], registration: menu[2] };
-  if (menu?.[1] === 'registration' && Object.hasOwn(filters, menu[2])) return { command: menu[1], filter: menu[2] };
-  const match = /^(?:(catalog)|(event):([1-9]\d{0,14})):([a-z]+):(\d{1,3})(?::([a-z]+))?$/.exec(data);
-  if (!match || !Object.hasOwn(filters, match[4]) || match[6] && !Object.hasOwn(registrationFilters, match[6])) return null;
+  if (menu?.[1] === 'registration' && categoryMask(menu[2]) >= 0) return { command: menu[1], filter: menu[2] };
+  const match = /^(?:(catalog)|(event):([1-9]\d{0,14})):([a-z0-9-]+):(\d{1,3})(?::([a-z]+))?$/.exec(data);
+  if (!match || categoryMask(match[4]) < 0 || match[6] && !Object.hasOwn(registrationFilters, match[6])) return null;
   return { command: match[1] ?? match[2], eventId: Number(match[3]), filter: match[4], page: Number(match[5]), registration: match[6] };
 }

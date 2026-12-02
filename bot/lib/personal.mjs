@@ -40,10 +40,11 @@ export function toggle(values, value, limit = personalLimit) {
 }
 
 export function fitsFacets(event, filters) {
+  const selectedTopics = [].concat(filters.topic ?? []);
   return (!filters.price || (event.price || 'unknown') === filters.price) &&
     (!filters.format || (event.format || 'unknown') === filters.format) &&
     (!filters.audience || (event.audience ?? []).includes(filters.audience)) &&
-    (!filters.topic || eventTopics(event).includes(filters.topic));
+    (!selectedTopics.length || eventTopics(event).some(topic => selectedTopics.includes(topic)));
 }
 
 export function allowedUrl(value) { return core.safeUrl(value); }
@@ -144,7 +145,7 @@ export function importData(state, input, known) {
     const select = (values, allowed) => (Array.isArray(values) ? values : []).filter(value => Object.hasOwn(allowed, value));
     const event = { sequence, id: bounded(raw.id, 100), title, url, sources, facts,
       source: bounded(raw.organizer ?? raw.source, 120), text: bounded(raw.summary ?? raw.text, 1000),
-      type: ['hackathon', 'olympiad', 'conference', 'seminar', 'competition', 'education', 'event'].includes(raw.type) ? raw.type : 'event',
+      type: ['hackathon', 'olympiad', 'conference', 'seminar', 'competition', 'education', 'event', 'open-day'].includes(raw.type) ? raw.type : 'event',
       price: Object.hasOwn(prices, raw.price) ? raw.price : 'unknown',
       format: Object.hasOwn(formats, raw.format) ? raw.format : 'unknown',
       start: core.datePart(raw.start), end: core.datePart(raw.end), deadline: core.datePart(raw.deadline),

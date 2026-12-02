@@ -19,4 +19,10 @@
   schedule = "9 * * * *"
 
 [functions.notify]
+  schedule = "18 * * * *"
+
+[functions.scan-4]
   schedule = "12 * * * *"
+
+[functions.scan-5]
+  schedule = "15 * * * *"

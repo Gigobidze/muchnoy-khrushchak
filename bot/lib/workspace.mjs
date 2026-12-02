@@ -4,7 +4,7 @@ import { addCustomSource, addLink, calendarFile, changePersonal, educationLevels
   importData, portableEvent, profileFields, readPersonal, toggle } from './personal.mjs';
 import { pinnedPublicFetch } from './public-page.mjs';
 import { isRelevantAnnouncement, isRelevantHeadline } from './relevance.mjs';
-import { groupedSources, organizations } from './source-directory.mjs';
+import { cities, groupedSources, organizations, sourceCity } from './source-directory.mjs';
 import { eventListView, eventView } from './views.mjs';
 import { compareView, customSourceInput, customSourcesView, customSourceView, eventNoteInput, exportView, facetsView, importInput, linkDirectoryView, linkInput, linkNoteInput,
   linksView, linkView, personalView, profileInput, profileView, promptText, sourceGroupsView } from './user-views.mjs';
@@ -21,7 +21,7 @@ export function extraAction(value) {
   const [name, first, second] = value.split(':');
   if (name === 'facet' && (value === 'facet:clear' || (Object.hasOwn(facets, first) &&
       (!second || second === 'all' || Object.hasOwn(facets[first], second))))) return { command: 'workspace', value };
-  const validGroup = group => group === 'star' || group === 'all' || Object.hasOwn(organizations, group);
+  const validGroup = group => ['star', 'all', 'city-hamburg', 'city-lueneburg'].includes(group) || Object.hasOwn(organizations, group);
   if (/^(?:list:(?:base|news|favorites|imported)|links):\d{1,3}$/.test(value) ||
       /^directory:[a-z0-9-]+:\d{1,3}$/.test(value) && validGroup(first) ||
       /^source-star:[a-z0-9-]{1,36}:[a-z0-9-]+:\d{1,3}$/.test(value) && validGroup(second) ||
@@ -172,9 +172,17 @@ export async function workspaceView(action, store, sources, chatId, client) {
   let { personal, total, news } = await cardCollection(store, chatId);
   const allSources = [...new Map([...sourceDirectory, ...sources].map(source => [source.id, source])).values()];
   const monitored = new Set(sources.map(source => source.id));
-  const groupView = (group, page) => group === 'all' ? sourceGroupsView(groupedSources(allSources)) :
-    linkDirectoryView(directory(allSources, group, personal), group, page, personal,
-      group === 'star' ? 'Сохранённые источники' : organizations[group], monitored);
+  const groups = groupedSources(allSources);
+  const localCity = group => ['hamburg', 'lueneburg'].includes(sourceCity(group)) ? sourceCity(group) : '';
+  const groupView = (group, page) => {
+    if (group === 'all') return sourceGroupsView(groups.filter(item => !localCity(item.id)), null, page);
+    if (group.startsWith('city-')) {
+      const city = group.slice(5);
+      return sourceGroupsView(groups.filter(item => localCity(item.id) === city), { id: city, name: cities[city] }, page);
+    }
+    return linkDirectoryView(directory(allSources, group, personal), group, page, personal,
+      group === 'star' ? 'Сохранённые источники' : organizations[group], monitored, localCity(group));
+  };
   switch (name) {
     case 'personal': return personalView(personal);
     case 'facets': return facetsView(personal.filters);
@@ -183,9 +191,13 @@ export async function workspaceView(action, store, sources, chatId, client) {
         const changed = await changePersonal(store, chatId, state => {
           if (first === 'clear') state.filters = {};
           else if (second === 'all') delete state.filters[first];
-          else state.filters[first] = second;
+          else if (first === 'topic') {
+            const selected = [].concat(state.filters.topic ?? []);
+            toggle(selected, second);
+            state.filters.topic = selected;
+          } else state.filters[first] = second;
         });
-        return facetsView(changed.state.filters);
+        return facetsView(changed.state.filters, first === 'topic' && second !== 'all' ? 'topic' : undefined);
       }
       return facetsView(personal.filters, first);
     case 'compare':
@@ -196,7 +208,7 @@ export async function workspaceView(action, store, sources, chatId, client) {
       if (first === 'base') return eventListView('Встроенная база', seedCards, first, Number(second));
       if (first === 'imported') return eventListView('Мои карточки', personal.events, first, Number(second));
       return eventListView('Избранное', personal.favorites.map(id => total.find(event => event.sequence === id)).filter(Boolean), first, Number(second));
-    case 'sources': return sourceGroupsView(groupedSources(allSources));
+    case 'sources': return groupView('all', 0);
     case 'directory': return groupView(first, Number(second));
     case 'source-star':
       if (allSources.some(source => source.id === first)) {

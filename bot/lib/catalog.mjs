@@ -10,10 +10,10 @@ const pageLimit = 3_000_000;
 const requestTimeout = 11_000;
 const articlesPerSource = 2;
 const reviewedLimit = 800;
-const eventLimit = 300;
+const eventLimit = 500;
 const hour = 3_600_000;
 
-export const initialCatalog = { events: [], reviewed: [], news: [], sequence: 0 };
+export const initialCatalog = { events: [], reviewed: [], news: [], sequence: 0, newsSequence: 0 };
 export { selectedSources, sourceDirectory } from './source-directory.mjs';
 
 async function fetchPage(address, source, fetcher) {
@@ -109,12 +109,13 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
         const page = await loaded.get(key);
         const article = parser.article(page, item, 'all', now);
         if (source.calendar && item.directEvent && item.isEvent) {
-          const cancelled = /отмен[её]н|не состоится|abgesagt|cancelled|canceled|postponed/i.test(article.title + ' ' + article.text);
+          const cancelled = /отмен[её]н|не состоится|abgesagt|verschoben|fällt aus|cancelled|canceled|postponed/i.test(article.title + ' ' + article.text);
           Object.assign(article, {
             title: item.title,
             start: item.start || article.start,
             end: item.end || article.end,
-            eventType: article.eventType && article.eventType !== 'event' ? article.eventType : item.eventType,
+            eventType: item.eventType === 'open-day' ? item.eventType
+              : article.eventType && article.eventType !== 'event' ? article.eventType : item.eventType,
             registration: { ...item.registration, ...article.registration },
             deadline: article.deadline || item.deadline,
             isEvent: !cancelled,
@@ -129,7 +130,8 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
         return { ...item, isEvent: Boolean(calendarEntry && item.isEvent), retryAfter: now + 6 * hour };
       }
     }));
-    return { id: source.id, items: [...ready, ...scanned], failed: Boolean(reason), reason, headlines: items };
+    const headlines = source.reader === 'telegram' ? items.slice(-12).reverse() : items.slice(0, 12);
+    return { id: source.id, items: [...ready, ...scanned], failed: Boolean(reason), reason, headlines };
   }));
   const successful = reports.filter(report => !report.failed);
   if (!successful.length && !reports.some(report => report.items.some(item => item.articleChecked))) {
@@ -193,19 +195,24 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
     if (eventUrl) known.set(eventUrl, event);
   }
   const oldNews = previous.news ?? [];
+  let newsSequence = previous.newsSequence ?? 0;
+  const seenNews = new Set(previous.seenNews ?? oldNews.map(item => item.url));
   const news = new Map([...oldNews].reverse().filter(item => isRelevantHeadline(item, known.get(parser.key(item.url)))).map(item => [item.url, item]));
   for (const item of reports.flatMap(report => report.headlines).reverse()) {
     const url = parser.key(item.url);
-    if (!url || news.has(url) || !isRelevantHeadline(item, known.get(url))) continue;
-    news.set(url, { url, title: item.title, source: item.sourceName, published: item.published });
+    if (!url || seenNews.has(url) || !isRelevantHeadline(item, known.get(url))) continue;
+    seenNews.add(url);
+    news.set(url, { url, title: item.title, source: item.sourceName, sourceId: item.sourceId, published: item.published, sequence: ++newsSequence });
   }
-  const headlines = [...news.values()].reverse().slice(0, 100);
+  const headlines = [...news.values()].reverse().slice(0, 650);
   const oldUrls = new Set(oldNews.map(item => item.url));
   const newsChanged = headlines.length !== oldNews.length || headlines.some(item => !oldUrls.has(item.url));
   const catalog = {
     events: events.slice(0, eventLimit),
     reviewed: [...newReviews, ...previous.reviewed.filter(([url]) => !newReviews.has(url))].slice(0, reviewedLimit),
     news: newsChanged ? headlines : oldNews,
+    seenNews: [...seenNews].slice(-3000),
+    newsSequence,
     sequence,
   };
   return { catalog, changed: newReviews.size > 0 || newsChanged, failed: reports.filter(report => report.failed).map(report => report.id) };
