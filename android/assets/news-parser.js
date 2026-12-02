@@ -47,7 +47,8 @@
  const archive=/подв[её]л[аи]? итоги|подвели итоги|по итогам|итоги (?:конкурса|хакатона|олимпиады)|победител|приз[её]р|лауреат|завершил[аои]?[сc][ья]|состоял[аои]?[сc][ья]|прош[её]л[аои]?|winners announced|competition results|took place|was held|has concluded/i;
  const cancelled=/отмен[её]н[аоы]?|не состоится|is cancelle?d|has been cancelle?d/i;
  const announcement=/открыт.{0,30}(?:регистрац|при[её]м)|регистрац.{0,30}открыт|продолжается регистрац|подать заяв|при[её]м заяв|приглаша(?:ем|ет|ют|ются)|пройд[её]т|состоится|будет провед[её]н|регистрация до|register now|applications? (?:are )?open|call for|apply now|will (?:take place|be held)|takes? place on|join us|upcoming/i;
- const deadlineCue=/дедлайн|(?:регистрац|заяв|при[её]м).{0,100}?(?:до|по)\s|applications? close|registration (?:closes|until)|(?:apply|register) by|deadline/i;
+ const deadlineCue=/дедлайн|(?:регистрац|заяв|при[её]м).{0,100}?(?:до|по)\s|(?:конец|окончание|закрытие)\s+(?:регистрац|при[её]ма заяв)|регистрац\S*\s+(?:закрывается|заканчивается)|applications? close|registration (?:closes|ends)|(?:registration|applications?).{0,120}?(?:until|through)\s|(?:apply|register) by|deadline/i;
+ const registrationStart=/старт\s+(?:регистрац|при[её]ма заяв)|(?:начало|открытие)\s+(?:регистрац|при[её]ма заяв)|(?:регистрац\S*|при[её]м заявок)\s*[:—-]?\s*(?:(?:открывается|начинается|стартует|откроется|начн[её]тся)\s*(?:с\s+)?|(?:будет открыт[ао]?\s+)?с\s+)|(?:registration|applications?)\s+(?:opens?|starts?|begins?|from)\b/i;
  const eventDateCue=/пройд[её]т|состоится|будет провед[её]н|дат[аы] проведения|(?:^|\s)когда\s*:|will (?:take place|be held)|takes? place|event dates?/i;
  const months='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
  const englishMonths='january february march april may june july august september october november december'.split(' ');
@@ -55,19 +56,59 @@
   const day=String(value||'').slice(0,10);
   return /^\d{4}-\d{2}-\d{2}$/.test(day)&&date(day).slice(0,10)===day?day:'';
  }
- function mentionedDate(text){
-  const match=String(text).match(/(?:\b(20\d{2}-\d{2}-\d{2})\b|\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\b|(?:^|[\s(])(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(20\d{2})(?!\d))/i);
+ function dateMention(text){
+  const match=String(text).match(/(?:\b(20\d{2}-\d{2}-\d{2})(?!\d)|\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\b|(?:^|[\s(])(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(20\d{2})(?!\d))/i);
   const dateOf=(year,month,day)=>isoDay([year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('-'));
+  const result=(part,days)=>({days,from:part.index,to:part.index+part[0].length});
   if(!match){
    const english=String(text).match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:\s*[-–—]\s*(\d{1,2}))?,?\s+(20\d{2})\b/i);
-   if(!english)return [];
+   if(!english)return null;
    const month=englishMonths.indexOf(english[1].toLowerCase())+1;
-   return [dateOf(english[4],month,english[2]),english[3]?dateOf(english[4],month,english[3]):''];
+   return result(english,[dateOf(english[4],month,english[2]),english[3]?dateOf(english[4],month,english[3]):'']);
   }
-  if(match[1])return [isoDay(match[1])];
-  if(match[2])return [dateOf(match[4],match[3],match[2])];
+  if(match[1])return result(match,[isoDay(match[1])]);
+  if(match[2])return result(match,[dateOf(match[4],match[3],match[2])]);
   const month=months.indexOf(match[7].toLowerCase())+1;
-  return [dateOf(match[8],month,match[5]),match[6]?dateOf(match[8],month,match[6]):''];
+  return result(match,[dateOf(match[8],month,match[5]),match[6]?dateOf(match[8],month,match[6]):'']);
+ }
+ function mentionedDate(text){return dateMention(text)?.days||[];}
+ function registrationMoment(text,closing){
+  const found=dateMention(text);
+  if(!found?.days[0])return null;
+  const zonePattern=String.raw`(?:по московскому времени|мск|msk|(?:utc|gmt)(?:\s*[+−-]\d{1,2}(?::?\d{2})?)?|[+−-]\d{2}:?\d{2}|z)(?![a-zа-яё\d])`;
+  const clock=String.raw`([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?:\s*(AM|PM)\b)?`;
+  const after=new RegExp(String.raw`^(?:\s*(?:года|г\.))?[\s,T]*(?:(?:в|до|at|by)\s+)?`+clock+String.raw`(?:\s*[(,]?\s*(`+zonePattern+String.raw`))?`,'i')
+   .exec(text.slice(found.to));
+  const before=after||new RegExp(String.raw`(?:^|[\s(])`+clock+String.raw`(?:\s*[(,]?\s*(`+zonePattern+String.raw`)\s*\)?)?[\s,]*$`,'i')
+   .exec(text.slice(0,found.from));
+  if(!before||before[3]&&(Number(before[1])>12||Number(before[1])===0))return {date:closing&&found.days[1]||found.days[0]};
+  let hour=Number(before[1]);
+  if(before[3])hour=hour%12+(/^pm$/i.test(before[3])?12:0);
+  const rawZone=before[4]?.replace(/\s+/g,'').replace('−','-').toUpperCase()||'';
+  const zone=/^(МСК|MSK|ПОМОСКОВСКОМУВРЕМЕНИ)$/.test(rawZone)?'МСК':rawZone;
+  return {date:closing&&found.days[1]||found.days[0],time:String(hour).padStart(2,'0')+':'+before[2],...(zone?{zone}:{})};
+ }
+ function registrationInfo(lines,schema){
+  const action=[schema?.potentialAction].flat().find(item=>[item?.['@type']].flat().some(type=>/(^|\/)RegisterAction$/.test(type||'')));
+  let opens=action?.startTime?registrationMoment(String(action.startTime),false):null;
+  let closes=action?.endTime?registrationMoment(String(action.endTime),true):null;
+  const sentences=lines.flatMap(line=>String(line??'').split(/(?<=[а-яёa-z]{3})\.\s+(?=[А-ЯЁA-Z])|[!?]\s+/u));
+  for(const line of sentences){
+   if(!opens){
+    const cue=registrationStart.exec(line);
+    if(cue){
+     const tail=line.slice(cue.index+cue[0].length).split(/(?:\s|^)(?:до|по|until|through)\s+/i)[0];
+     opens=registrationMoment(tail,false);
+    }
+   }
+   if(!closes){
+    const cue=deadlineCue.exec(line);
+    if(cue)closes=registrationMoment(line.slice(cue.index+cue[0].length),true);
+   }
+   if(opens&&closes)break;
+  }
+  if(opens&&closes&&opens.date>closes.date)return {closes};
+  return {...(opens?{opens}:{}),...(closes?{closes}:{})};
  }
  function content(body){
   const html=body.replace(/<!--[\s\S]*?-->|<(nav|footer|aside|form|script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,' ');
@@ -101,10 +142,8 @@
   const paragraphs=main.split(/<\/(?:p|li|div|section|h[1-6]|time)\s*>|<br\b[^>]*>|(?<=[!?])\s+/i).map(clean).filter(Boolean);
   const eventParagraph=paragraphs.find(line=>eventType(line)&&announcement.test(line)&&!archive.test(line)&&!cancelled.test(line));
   const dated=paragraphs.find(line=>eventDateCue.test(line)&&!archive.test(line)&&!cancelled.test(line)&&!deadlineCue.test(line)&&mentionedDate(line)[0]);
-  const deadline=paragraphs.map(line=>{
-   const cue=deadlineCue.exec(line);
-   return cue?mentionedDate(line.slice(cue.index+cue[0].length))[0]:'';
-  }).find(Boolean)||'';
+  const registration=registrationInfo(paragraphs,schema);
+  const deadline=registration.closes?.date||'';
   const dateHeading=item.directEvent&&paragraphs.slice(0,6).find(line=>
    /^\d{1,2}(?:\s*[-–—]\s*\d{1,2})?\s+[а-яё]+\s+20\d{2}(?:\s*г\.?)?$/i.test(line));
   const [start='',end='']=schema?[isoDay(schema.startDate),isoDay(schema.endDate)]:mentionedDate(dated||dateHeading||'');
@@ -119,7 +158,7 @@
   const linkedEvent=outgoing(main,item.url,true);
   const publicationDate=date(attr(published,'content')||attr(publicationTime,'datetime')||mentionedDate(publicationLabel||'')[0]);
   const enriched={...item,title:title.slice(0,250),text:summary.slice(0,1400),published:publicationDate||item.published,
-   eventType:eventKind,start,end,deadline,eventUrl:item.eventUrl||(key(linkedEvent)!==key(item.url)?linkedEvent:''),articleChecked:true};
+   eventType:eventKind,start,end,deadline,registration,eventUrl:item.eventUrl||(key(linkedEvent)!==key(item.url)?linkedEvent:''),articleChecked:true};
   const fresh=!enriched.published||Date.parse(enriched.published)>=now-120*86400000;
   const today=new Date(now).toISOString().slice(0,10);
   const upcoming=(end||start)>=today;
@@ -188,5 +227,5 @@
   const unique=new Map();for(const item of result){const k=key(item.url),old=unique.get(k);if(!old||item.text.length>old.text.length)unique.set(k,item);}
   return [...unique.values()].filter(item=>{const years=(item.title.match(/\b20\d{2}\b/g)||[]).map(Number);return (!years.length||Math.max(...years)>=new Date(now).getUTCFullYear())&&(!item.published||Date.parse(item.published)>=now-120*86400000);}).slice(0,MAX_ITEMS).map(item=>({...item,isEvent:isEvent(item,mode,now)}));
  }
- scope.KhrushchakNewsParser={parse,article,canReadArticle,canCaptureFromListing,eventType,isEvent,key,clean,url};
+ scope.KhrushchakNewsParser={parse,article,canReadArticle,canCaptureFromListing,eventType,isEvent,key,clean,url,registrationInfo};
 })(globalThis);

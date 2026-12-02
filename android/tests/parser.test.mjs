@@ -45,4 +45,21 @@ const structured=P.article(schema,listing[0],'all',now);
 assert.equal(structured.isEvent,true);
 assert.equal(structured.eventType,'seminar');
 assert.equal(structured.start,'2026-12-18');
+const registration=P.registrationInfo([
+ 'Регистрация с 10 декабря 2026 г. в 09:00 МСК до 15 декабря 2026 года в 23:59 по московскому времени.',
+]);
+assert.deepEqual(registration,{
+ opens:{date:'2026-12-10',time:'09:00',zone:'МСК'},
+ closes:{date:'2026-12-15',time:'23:59',zone:'МСК'},
+});
+assert.deepEqual(P.registrationInfo(['Applications open Monday, December 7, 2026 at 5:30 PM UTC+2.',
+ 'Registration closes 2026-12-11T21:15:00Z.']),{
+ opens:{date:'2026-12-07',time:'17:30',zone:'UTC+2'},
+ closes:{date:'2026-12-11',time:'21:15',zone:'Z'},
+});
+assert.deepEqual(P.registrationInfo(['Дедлайн подачи заявок — 23:59 12 декабря 2026 года.']),{
+ closes:{date:'2026-12-12',time:'23:59'},
+});
+assert.deepEqual(P.registrationInfo(['Семинар пройдёт 12 декабря 2026 года в 18:00.']),{});
+assert.deepEqual(P.registrationInfo(['Регистрация открыта. Хакатон пройдёт с 10 декабря 2026 по 12 декабря 2026 года.']),{});
 console.log('PASS parser: feeds, full articles, event evidence, dates, archives, safe URLs and Telegram links');

@@ -1,5 +1,8 @@
 import '../../desktop/web/news-parser.js';
-import registry from '../../desktop/web/discovery-sources.json' with { type: 'json' };
+import { inspectDetails, mergeDetails, quickDetails } from './event-data.mjs';
+import { pinnedPublicFetch } from './public-page.mjs';
+import { isLeisureHeadline, isRelevantAnnouncement, isRelevantHeadline } from './relevance.mjs';
+import { parseUniversityCalendar } from './university-calendars.mjs';
 
 const parser = globalThis.KhrushchakNewsParser;
 const pageLimit = 3_000_000;
@@ -9,21 +12,12 @@ const reviewedLimit = 800;
 const eventLimit = 300;
 const hour = 3_600_000;
 
-export const initialCatalog = { events: [], reviewed: [], sequence: 0 };
-
-export function selectedSources(value) {
-  const readable = registry.filter(source => source.reader);
-  if (!value?.trim()) return readable.filter(source => source.auto);
-  const ids = [...new Set(value.split(',').map(id => id.trim()).filter(Boolean))];
-  if (!ids.length || ids.length > 10 || ids.some(id => !readable.some(source => source.id === id))) {
-    throw new Error('BOT_SOURCE_IDS: укажите до 10 идентификаторов читаемых лент.');
-  }
-  return ids.map(id => readable.find(source => source.id === id));
-}
+export const initialCatalog = { events: [], reviewed: [], news: [], sequence: 0 };
+export { selectedSources, sourceDirectory } from './source-directory.mjs';
 
 async function fetchPage(address, source, fetcher) {
   const signal = AbortSignal.timeout(requestTimeout);
-  const origins = new Set([source.url, source.feedUrl].map(url => new URL(url).origin));
+  const origins = new Set([source.url, source.feedUrl].map(url => new URL(url).origin).concat(source.articleOrigins ?? []));
   for (let hop = 0; hop < 4; hop++) {
     const url = parser.url(address);
     if (!url || !origins.has(new URL(url).origin)) throw new Error('Перенаправление за пределы сайта источника.');
@@ -85,71 +79,152 @@ async function fetchPage(address, source, fetcher) {
 export async function collectCatalog(previous, sources, fetcher = fetch, now = Date.now()) {
   const reviewed = new Map(previous.reviewed);
   const loaded = new Map();
+  const migrationKey = url => 'details:' + parser.key(url);
   const reports = await Promise.all(sources.map(async source => {
-    let items;
+    let items = [];
+    let reason = '';
     try {
       const page = await fetchPage(source.feedUrl, source, fetcher);
-      items = parser.parse(page, source, 'all', now);
+      items = source.calendar ? parseUniversityCalendar(page, source, now) : parser.parse(page, source, 'all', now);
     } catch (error) {
-      return { id: source.id, items: [], failed: true, reason: error.cause?.code ?? error.message };
+      reason = error.cause?.code ?? error.message;
     }
 
-    const unseen = items.filter(item => (reviewed.get(parser.key(item.url)) ?? 0) <= now);
-    const canRead = item => parser.canReadArticle(item.url, source);
+    const unseen = items.filter(item => !isLeisureHeadline(item.title) && (reviewed.get(parser.key(item.url)) ?? 0) <= now);
+    const canRead = item => parser.canReadArticle(item.url, source) ||
+      source.articleOrigins?.includes(URL.parse(item.url)?.origin);
     const ready = unseen.filter(item => !canRead(item));
-    const articles = unseen.filter(canRead).sort((a, b) => Number(b.isEvent) - Number(a.isEvent)).slice(0, articlesPerSource);
+    const old = previous.events.find(event => isRelevantAnnouncement(event) && (!event.detailsChecked || !event.registration) && (event.sourceId ?? event.source) ===
+      (event.sourceId ? source.id : source.name) && canRead(event) && (reviewed.get(migrationKey(event.url)) ?? 0) <= now);
+    const articles = unseen.filter(item => canRead(item) && (!old || parser.key(item.url) !== parser.key(old.url)))
+      .sort((a, b) => Number(b.isEvent && isRelevantAnnouncement(b)) - Number(a.isEvent && isRelevantAnnouncement(a)) ||
+        Number(b.isEvent) - Number(a.isEvent)).slice(0, articlesPerSource - Number(Boolean(old)));
+    if (old) articles.push({ ...old, sourceId: source.id, backfill: true });
     const scanned = await Promise.all(articles.map(async item => {
       try {
         const key = parser.key(item.url);
         if (!loaded.has(key)) loaded.set(key, fetchPage(item.url, source, fetcher));
-        return parser.article(await loaded.get(key), item, 'all', now);
+        const page = await loaded.get(key);
+        const article = parser.article(page, item, 'all', now);
+        if (source.calendar && item.directEvent && item.isEvent) {
+          const cancelled = /отмен[её]н|не состоится|abgesagt|cancelled|canceled|postponed/i.test(article.title + ' ' + article.text);
+          Object.assign(article, {
+            title: item.title,
+            start: item.start || article.start,
+            end: item.end || article.end,
+            eventType: article.eventType && article.eventType !== 'event' ? article.eventType : item.eventType,
+            registration: { ...item.registration, ...article.registration },
+            deadline: article.deadline || item.deadline,
+            isEvent: !cancelled,
+          });
+        }
+        try {
+          article.details = await inspectDetails(page, article);
+        } catch { /* The announcement can still be saved if its extra fields cannot be extracted. */ }
+        return article;
       } catch {
-        return { ...item, isEvent: false, retryAfter: now + 6 * hour };
+        const calendarEntry = source.calendar && (source.calendar !== 'msu-rss' || item.directEvent);
+        return { ...item, isEvent: Boolean(calendarEntry && item.isEvent), retryAfter: now + 6 * hour };
       }
     }));
-    return { id: source.id, items: [...ready, ...scanned], failed: false };
+    return { id: source.id, items: [...ready, ...scanned], failed: Boolean(reason), reason, headlines: items };
   }));
   const successful = reports.filter(report => !report.failed);
-  if (!successful.length) {
+  if (!successful.length && !reports.some(report => report.items.some(item => item.articleChecked))) {
     throw new Error('Ни один источник не удалось прочитать. ' + reports.map(report => report.id + ': ' + report.reason).join(', '));
   }
 
-  const events = [...previous.events];
+  const events = previous.events.map(event => ({ ...event }));
   let sequence = previous.sequence;
   const newReviews = new Map();
-  const known = new Set(events.flatMap(event => [parser.key(event.url), parser.key(event.eventUrl)].filter(Boolean)));
-  const candidates = successful.flatMap(report => report.items).sort((a, b) => Number(!!b.articleChecked) - Number(!!a.articleChecked));
+  const known = new Map();
+  for (const event of events) {
+    known.set(parser.key(event.url), event);
+    if (event.eventUrl) known.set(parser.key(event.eventUrl), event);
+  }
+  const candidates = reports.flatMap(report => report.items).sort((a, b) => Number(!!b.articleChecked) - Number(!!a.articleChecked));
   for (const item of candidates) {
     const url = parser.key(item.url), eventUrl = parser.key(item.eventUrl);
-    if (!newReviews.has(url)) newReviews.set(url, item.retryAfter ?? now + 7 * 24 * hour);
-    if (!item.isEvent || known.has(url) || eventUrl && known.has(eventUrl)) continue;
-    known.add(url);
-    if (eventUrl) known.add(eventUrl);
-    events.unshift({
+    const reviewKey = item.backfill ? migrationKey(url) : url;
+    if (!newReviews.has(reviewKey)) newReviews.set(reviewKey, item.retryAfter ?? now + 7 * 24 * hour);
+    if (item.backfill && !item.articleChecked) continue;
+    const existing = known.get(url) ?? known.get(eventUrl);
+    const registration = item.registration ?? parser.registrationInfo([item.title, item.text]);
+    if (existing) {
+      if (item.articleChecked || Object.keys(registration).length) {
+        existing.registration = { ...existing.registration };
+        for (const [boundary, moment] of Object.entries(registration)) {
+          const prior = existing.registration[boundary];
+          existing.registration[boundary] = prior?.date === moment.date
+            ? { ...prior, ...moment, ...(prior.time && moment.time && prior.time !== moment.time ? { zone: moment.zone } : {}) }
+            : moment;
+        }
+        existing.deadline = registration.closes?.date || existing.deadline;
+      }
+      if (item.details) {
+        mergeDetails(existing, item.details);
+        existing.detailsChecked = true;
+      }
+      continue;
+    }
+    if (!item.isEvent || !isRelevantAnnouncement(item)) continue;
+    const event = {
       sequence: ++sequence,
       url,
       eventUrl,
       title: item.title,
       source: item.sourceName,
+      sourceId: item.sourceId,
       type: item.eventType || parser.eventType(item.title) || 'event',
       start: item.start || '',
       end: item.end || '',
-      deadline: item.deadline || '',
+      deadline: registration.closes?.date || item.deadline || '',
+      ...(item.articleChecked || Object.keys(registration).length ? { registration } : {}),
       text: item.text === item.title ? '' : item.text.slice(0, 210),
-    });
+    };
+    const details = item.details ?? await quickDetails(item).catch(() => null);
+    mergeDetails(event, details);
+    event.detailsChecked = Boolean(item.details);
+    events.unshift(event);
+    known.set(url, event);
+    if (eventUrl) known.set(eventUrl, event);
   }
+  const oldNews = previous.news ?? [];
+  const news = new Map([...oldNews].reverse().filter(item => isRelevantHeadline(item, known.get(parser.key(item.url)))).map(item => [item.url, item]));
+  for (const item of reports.flatMap(report => report.headlines).reverse()) {
+    const url = parser.key(item.url);
+    if (!url || news.has(url) || !isRelevantHeadline(item, known.get(url))) continue;
+    news.set(url, { url, title: item.title, source: item.sourceName, published: item.published });
+  }
+  const headlines = [...news.values()].reverse().slice(0, 100);
+  const oldUrls = new Set(oldNews.map(item => item.url));
+  const newsChanged = headlines.length !== oldNews.length || headlines.some(item => !oldUrls.has(item.url));
   const catalog = {
     events: events.slice(0, eventLimit),
     reviewed: [...newReviews, ...previous.reviewed.filter(([url]) => !newReviews.has(url))].slice(0, reviewedLimit),
+    news: newsChanged ? headlines : oldNews,
     sequence,
   };
-  return { catalog, changed: newReviews.size > 0, failed: reports.filter(report => report.failed).map(report => report.id) };
+  return { catalog, changed: newReviews.size > 0 || newsChanged, failed: reports.filter(report => report.failed).map(report => report.id) };
 }
 
 export function upcoming(events, now = Date.now()) {
   const today = new Date(now).toISOString().slice(0, 10);
   return events.filter(event => {
+    if (event.archived || event.entityKind && event.entityKind !== 'event') return false;
     const lastDate = event.end || event.start || event.deadline;
     return !lastDate || lastDate >= today;
   });
+}
+
+export async function inspectSavedPage(url) {
+  const source = { url, feedUrl: url };
+  const body = await fetchPage(url, source, pinnedPublicFetch);
+  const article = parser.article(body, { url, title: new URL(url).hostname, published: '', text: '' }, 'all');
+  const details = await inspectDetails(body, article);
+  return {
+    title: article.title, url, eventUrl: article.eventUrl, text: article.text,
+    type: article.eventType || 'event', start: article.start, end: article.end,
+    deadline: article.deadline, registration: article.registration, ...details,
+  };
 }

@@ -1,18 +1,14 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { upcoming } from './catalog.mjs';
 import { readRecord, updateSubscriptions } from './storage.mjs';
+import { fitsFacets } from './personal.mjs';
+import { isRelevantAnnouncement } from './relevance.mjs';
+import { cardAction, cardCollection, extraAction, personalInput, workspaceView } from './workspace.mjs';
+import { catalogView, decodeAction, digestView, eventView, filtersView, homeView, labels, registrationFilterView,
+  searchInputView, searchPrompt, searchResultsView, sourcesHelpView } from './views.mjs';
 
-const types = {
-  hackathon: 'Хакатон',
-  olympiad: 'Олимпиада',
-  competition: 'Конкурс',
-  conference: 'Конференция',
-  seminar: 'Семинар / лекция',
-  education: 'Школа / интенсив',
-  event: 'Мероприятие',
-};
 const subscriberLimit = 24;
-const eventListLimit = 6;
+export const updateTypes = ['message', 'callback_query'];
 
 export const commands = [
   { command: 'start', description: 'Как пользоваться ботом' },
@@ -20,6 +16,7 @@ export const commands = [
   { command: 'sources', description: 'Список сайтов и лент' },
   { command: 'subscribe', description: 'Получать новые анонсы' },
   { command: 'unsubscribe', description: 'Отключить рассылку' },
+  { command: 'personal', description: 'Избранное, сравнение и заметки' },
 ];
 
 export function validSecret(expected, received) {
@@ -33,109 +30,195 @@ export async function telegramRequest(token, method, data, fetcher = fetch) {
   if (!/^\d+:[A-Za-z0-9_-]+$/.test(token ?? '')) throw new Error('Не настроен токен Telegram-бота.');
   let response;
   let result;
+  const download = method === 'downloadJson';
+  let url = 'https://api.telegram.org/bot' + token + '/' + method;
+  if (download) {
+    const path = data.path;
+    if (typeof path !== 'string' || !/^[a-z0-9_/-]+\.[a-z0-9]+$/i.test(path)) throw new Error('Путь Telegram-файла повреждён.');
+    url = 'https://api.telegram.org/file/bot' + token + '/' + path;
+  }
+  const options = { method: download ? 'GET' : 'POST', signal: AbortSignal.timeout(download ? 10_000 : 5_000) };
+  if (method === 'sendDocument') {
+    const { document, chat_id } = data;
+    const boundary = 'khr-' + randomUUID();
+    const { filename, type, content } = document;
+    if (!/^[a-z0-9_.-]+$/i.test(filename) || !/^(?:text\/calendar|application\/json)$/.test(type)) throw new Error('Неверный формат файла.');
+    options.headers = { 'Content-Type': 'multipart/form-data; boundary=' + boundary };
+    options.body = [
+      '--' + boundary, 'Content-Disposition: form-data; name="chat_id"', '', String(chat_id),
+      '--' + boundary, 'Content-Disposition: form-data; name="document"; filename="' + filename + '"',
+      'Content-Type: ' + type, '', content, '--' + boundary + '--', '',
+    ].join('\r\n');
+  } else if (!download) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(data);
+  }
   try {
-    response = await fetcher('https://api.telegram.org/bot' + token + '/' + method, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-      signal: AbortSignal.timeout(5_000),
-    });
+    response = await fetcher(url, options);
+    if (download) {
+      if (!response.ok || !response.body || Number(response.headers.get('content-length')) > 4_000_000) throw Error();
+      const reader = response.body.getReader();
+      const chunks = [];
+      let bytes = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          bytes += value.length;
+          if (bytes > 4_000_000) throw Error();
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      return JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, ''));
+    }
     result = await response.json();
   } catch {
     throw new Error('Telegram API недоступен.');
   }
   if (!response.ok || !result.ok) {
     const code = result.error_code || response.status;
-    throw Object.assign(new Error('Telegram API вернул код ' + code + '.'), { code });
+    throw Object.assign(new Error('Telegram API вернул код ' + code + '.'), { code, description: result.description });
   }
   return result.result;
 }
 
-export function sendMessage(token, chatId, text) {
-  return telegramRequest(token, 'sendMessage', {
-    chat_id: chatId,
-    text,
-    link_preview_options: { is_disabled: true },
+export function telegramClient(request) {
+  const withPreviewDisabled = { link_preview_options: { is_disabled: true } };
+  const send = (chatId, screen) => request('sendMessage', { ...screen, ...withPreviewDisabled, chat_id: chatId });
+  return {
+    send,
+    document: (chatId, document) => request('sendDocument', { chat_id: chatId, document }),
+    async downloadJson(fileId) {
+      const file = await request('getFile', { file_id: fileId });
+      if (file.file_size > 4_000_000) throw Error('Файл слишком большой.');
+      return request('downloadJson', { path: file.file_path });
+    },
+    async edit(chatId, messageId, screen) {
+      try {
+        await request('editMessageText', { ...screen, ...withPreviewDisabled, chat_id: chatId, message_id: messageId });
+      } catch (error) {
+        if (error.code === 400 && /message is not modified/i.test(error.description)) return;
+        if (error.code === 400 && /message to edit not found|message can.t be edited/i.test(error.description)) {
+          await send(chatId, screen);
+          return;
+        }
+        throw error;
+      }
+    },
+    async acknowledge(id) {
+      try {
+        await request('answerCallbackQuery', { callback_query_id: id });
+      } catch (error) {
+        if (error.code !== 400) throw error;
+      }
+    },
+  };
+}
+
+function commandFrom(message) {
+  const input = personalInput(message);
+  if (input) return input;
+  if (typeof message?.text !== 'string') return null;
+  const match = /^\/([a-z]+)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(message.text);
+  if (!match) {
+    if (message.reply_to_message?.from?.is_bot && message.reply_to_message.text === searchPrompt) {
+      return { command: 'find', query: message.text };
+    }
+    return null;
+  }
+  const command = match[1].toLowerCase();
+  const query = match[2]?.trim();
+  if (command === 'events') return query ? { command: 'find', query } : { command: 'catalog' };
+  if (command === 'sources') return { command };
+  if (['personal', 'profile', 'import', 'export'].includes(command)) return { command: 'workspace', value: command };
+  if (command === 'subscribe' || command === 'unsubscribe') return { command: command === 'subscribe' ? 'sub:on' : 'sub:off' };
+  return { command: 'home' };
+}
+
+async function subscriptionView(store, chatId, enabled) {
+  const cursor = enabled ? (await readRecord(store, 'catalog'))?.data.sequence ?? 0 : 0;
+  const joined = enabled ? randomUUID() : null;
+  return updateSubscriptions(store, subscriptions => {
+    const subscribed = Boolean(subscriptions[chatId]);
+    if (enabled === subscribed) return {
+      changed: false,
+      value: homeView(subscribed, enabled ? 'Рассылка уже включена.' : 'Рассылка отключена.'),
+    };
+    if (enabled && Object.keys(subscriptions).length >= subscriberLimit) return {
+      changed: false, value: homeView(false, 'Список подписчиков заполнен. Анонсы доступны в каталоге.'),
+    };
+    if (enabled) subscriptions[chatId] = { cursor, joined };
+    else delete subscriptions[chatId];
+    return { changed: true, value: homeView(enabled, enabled ? 'Рассылка включена.' : 'Рассылка отключена.') };
   });
 }
 
-function displayDate(date) {
-  return date.split('-').reverse().join('.');
-}
-
-export function renderEvents(heading, events) {
-  const sections = [heading];
-  for (const event of events.slice(0, eventListLimit)) {
-    const dates = event.start ? displayDate(event.start) + (event.end ? ' — ' + displayDate(event.end) : '') : '';
-    const block = [
-      event.title,
-      [types[event.type] ?? types.event, event.source, dates].filter(Boolean).join(' · '),
-      event.deadline && 'Регистрация до ' + displayDate(event.deadline),
-      event.text,
-      event.url.length <= 1_000 && event.url,
-      event.eventUrl && event.eventUrl.length <= 700 && 'Страница мероприятия: ' + event.eventUrl,
-    ].filter(Boolean).join('\n');
-    if (sections.join('\n\n').length + block.length > 3_800) break;
-    sections.push(block);
-  }
-  const remaining = events.length - sections.length + 1;
-  if (remaining > 0) sections.push('Ещё анонсов в каталоге: ' + remaining + '.');
-  return sections.join('\n\n');
-}
-
-export async function answerUpdate(update, store, sources, send) {
-  const message = update?.message;
-  const chatId = message?.chat?.id;
-  if (message?.chat?.type !== 'private' || !Number.isSafeInteger(chatId) || chatId <= 0) return;
-  const match = typeof message.text === 'string' && message.text.match(/^\/([a-z]+)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
-  if (!match) return;
-  const command = match[1].toLowerCase();
-  const key = String(chatId);
-  let answer;
+async function resolveView(action, store, sources, chatId, client) {
+  const { command, filter = 'all', page = 0, registration = 'all' } = action;
   switch (command) {
-    case 'start':
-    case 'help':
-      answer = 'Мучной Хрущак собирает анонсы университетов и научных центров.\n\n' +
-        '/events — свежие анонсы\n/events семинар — поиск\n/sources — ленты\n' +
-        '/subscribe — получать новые анонсы\n/unsubscribe — отключить рассылку';
-      break;
-    case 'events': {
-      const { events = [] } = (await readRecord(store, 'catalog'))?.data ?? {};
-      const words = (match[2] ?? '').trim().toLowerCase().slice(0, 100).split(/\s+/).filter(Boolean);
-      const found = upcoming(events).filter(event => {
-        const searchable = [event.title, event.source, types[event.type], event.text].join(' ').toLowerCase();
-        return words.every(word => searchable.includes(word));
+    case 'workspace':
+    case 'input': return workspaceView(action, store, sources, chatId, client);
+    case 'card': return cardAction(action, store, chatId);
+    case 'search': return searchInputView();
+    case 'filters': return filtersView(registration);
+    case 'registration': return registrationFilterView(filter);
+    case 'sources': return workspaceView({ command: 'workspace', value: 'sources' }, store, sources, chatId, client);
+    case 'source-help': return sourcesHelpView();
+    case 'sub:on':
+    case 'sub:off': return subscriptionView(store, chatId, command === 'sub:on');
+    case 'catalog':
+    case 'find':
+    case 'event': {
+      const { personal, total } = await cardCollection(store, chatId);
+      if (command === 'event') return eventView(total.find(event => event.sequence === action.eventId), filter, page, registration, Date.now(), personal);
+      const seen = new Set();
+      const unique = total.filter(event => {
+        const key = event.url + '|' + event.title.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
       });
-      answer = found.length ? renderEvents('Свежие анонсы', found) : 'Подходящих анонсов пока нет.';
-      break;
+      const active = upcoming(unique);
+      if (command === 'catalog') {
+        const dataset = registration === 'closed' ? unique.filter(event => !event.entityKind || event.entityKind === 'event') : active;
+        return catalogView(dataset.filter(event => fitsFacets(event, personal.filters)), filter, page, registration);
+      }
+      const query = action.query.trim().slice(0, 100);
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const activeIds = new Set(active.map(event => event.sequence));
+      const results = [...active, ...unique.filter(event => !activeIds.has(event.sequence))].filter(event => {
+        const searchable = [event.title, event.source, event.organizer, labels[event.type], event.text, event.summary,
+          event.facts?.audience?.text].join(' ').toLowerCase();
+        return fitsFacets(event, personal.filters) && words.every(word => searchable.includes(word));
+      });
+      return searchResultsView(results, query);
     }
-    case 'sources':
-      answer = ['Источники автосбора', ...sources.map(source => source.name + '\n' + source.url)].join('\n\n');
-      break;
-    case 'subscribe': {
-      const cursor = (await readRecord(store, 'catalog'))?.data.sequence ?? 0;
-      const joined = randomUUID();
-      answer = await updateSubscriptions(store, subscriptions => {
-        if (subscriptions[key]) return { changed: false, value: 'Рассылка уже включена.' };
-        if (Object.keys(subscriptions).length >= subscriberLimit) {
-          return { changed: false, value: 'Список подписчиков заполнен. Анонсы доступны через /events.' };
-        }
-        subscriptions[key] = { cursor, joined };
-        return { changed: true, value: 'Рассылка включена. Пришлю новые анонсы после проверки источников.' };
-      });
-      break;
+    default: {
+      const subscriptions = (await readRecord(store, 'subscriptions'))?.data ?? {};
+      return homeView(Boolean(subscriptions[chatId]));
     }
-    case 'unsubscribe':
-      answer = await updateSubscriptions(store, subscriptions => {
-        const changed = Boolean(subscriptions[key]);
-        delete subscriptions[key];
-        return { changed, value: 'Рассылка отключена.' };
-      });
-      break;
-    default:
-      answer = 'Список команд доступен через /start.';
   }
-  await send(chatId, answer);
+}
+
+export async function answerUpdate(update, store, sources, client) {
+  const callback = update?.callback_query;
+  const message = callback?.message ?? update?.message;
+  const id = message?.chat?.id;
+  if (message?.chat?.type !== 'private' || !Number.isSafeInteger(id) || id <= 0) return;
+  if (callback && (callback.from?.id !== id || typeof callback.id !== 'string')) return;
+  const action = callback ? decodeAction(callback.data) ?? extraAction(callback.data) : commandFrom(message);
+  if (callback) await client.acknowledge(callback.id);
+  if (!action) return;
+  const screen = await resolveView(action, store, sources, id, client);
+  if (screen.document) {
+    await client.document(id, screen.document);
+  } else if (callback && !screen.reply_markup?.force_reply && Number.isSafeInteger(message.message_id)) {
+    await client.edit(id, message.message_id, screen);
+  } else {
+    await client.send(id, screen);
+  }
 }
 
 export async function deliverNews(store, send, now = Date.now()) {
@@ -146,7 +229,7 @@ export async function deliverNews(store, send, now = Date.now()) {
   const { events, sequence } = catalogRecord.data;
   const subscribers = Object.entries(subscriptionsRecord.data)
     .filter(([, subscriber]) => subscriber.cursor < sequence);
-  const active = upcoming(events, now);
+  const active = upcoming(events.filter(isRelevantAnnouncement), now);
   const updates = [];
   let delivered = 0;
   for (let offset = 0; offset < subscribers.length; offset += 8) {
@@ -154,7 +237,7 @@ export async function deliverNews(store, send, now = Date.now()) {
       const events = active.filter(event => event.sequence > subscriber.cursor);
       try {
         if (events.length) {
-          await send(Number(id), renderEvents('Новые мероприятия', events));
+          await send(Number(id), digestView(events));
           delivered++;
         }
         updates.push({ id, joined: subscriber.joined, cursor: sequence });

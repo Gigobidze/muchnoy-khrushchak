@@ -1,4 +1,4 @@
-import { commands, telegramRequest } from './lib/telegram.mjs';
+import { commands, telegramRequest, updateTypes } from './lib/telegram.mjs';
 
 async function register() {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -13,7 +13,7 @@ async function register() {
   const url = new URL('/.netlify/functions/telegram', base).href;
   await telegramRequest(token, 'setMyCommands', { commands });
   await telegramRequest(token, 'setWebhook', {
-    url, secret_token: secret, allowed_updates: ['message'], max_connections: 8,
+    url, secret_token: secret, allowed_updates: updateTypes, max_connections: 8,
   });
   const webhook = await telegramRequest(token, 'getWebhookInfo', {});
   if (webhook.url !== url) throw new Error('Telegram вернул другой адрес webhook.');
