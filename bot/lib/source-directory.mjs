@@ -7,6 +7,18 @@ export const organizations = {
   nu: 'Nazarbayev University',
   helsinki: 'University of Helsinki',
   goettingen: 'University of Göttingen',
+  telegram: 'Telegram-каналы',
+  skoltech: 'Сколтех',
+  almazov: 'Институт медобразования Центра Алмазова',
+  mgimo: 'МГИМО',
+  kfu: 'Казанский федеральный университет',
+  sirius: 'Университет «Сириус»',
+  ysu: 'Ереванский государственный университет',
+  aua: 'Американский университет Армении',
+  tsu: 'Тбилисский государственный университет',
+  ilia: 'Университет Ильи',
+  mit: 'MIT',
+  stanford: 'Stanford University',
   jinr: 'ОИЯИ',
   biohackathons: 'Biohackathons community',
   eubic: 'EuBIC-MS',
@@ -41,9 +53,29 @@ const sources = [
   ['helsinki-news', 'helsinki', 'University of Helsinki — новости', 'https://www.helsinki.fi/en/news', 'html'],
   ['goettingen-events', 'goettingen', 'University of Göttingen — календарь', 'https://www.uni-goettingen.de/en/50226.html', 'html', 'goettingen'],
   ['goettingen-news', 'goettingen', 'University of Göttingen — новости', 'https://www.uni-goettingen.de/en/589252.html', 'html'],
+  ['skoltech-events', 'skoltech', 'Сколтех — мероприятия', 'https://www.skoltech.ru/en/events', 'html', 'skoltech'],
+  ['almazov-events', 'almazov', 'Центр Алмазова — анонсы научных мероприятий', 'https://education.almazovcentre.ru/all-news/?tag=anonsymeroptijatiy', 'html'],
+  ['almazov-tg', 'almazov', 'ИМО Центра Алмазова — официальный Telegram', 'https://t.me/imo_almazovcentre', 'telegram', '', 'https://t.me/s/imo_almazovcentre'],
+  ['mgimo-events', 'mgimo', 'МГИМО — анонсы и объявления', 'https://mgimo.ru/about/news/announce/', 'html'],
+  ['mgimo-tg', 'mgimo', 'МГИМО — официальный Telegram', 'https://t.me/mgimo_university', 'telegram', '', 'https://t.me/s/mgimo_university'],
+  ['kfu-events', 'kfu', 'КФУ — научно-технические мероприятия', 'https://kpfu.ru/science/konferencii/perechen-nauchno-tehnicheskih-meropriyatij-kfu', 'html', 'kfu'],
+  ['sirius-events', 'sirius', 'Сириус — открытые программы и мероприятия', 'https://siriusuniversity.ru/admission/educational-modules-and-activities/', 'html', 'sirius'],
+  ['ysu-events', 'ysu', 'YSU — календарь мероприятий', 'https://www.ysu.am/en/events', 'html', 'ysu'],
+  ['aua-events', 'aua', 'AUA — календарь мероприятий', 'https://newsroom.aua.am/events/category/events-calendar/', 'json', 'tribe', 'https://newsroom.aua.am/wp-json/tribe/events/v1/events?per_page=20'],
+  ['tsu-events', 'tsu', 'TSU — календарь мероприятий', 'https://www.tsu.ge/en', 'html', 'tsu'],
+  ['ilia-events', 'ilia', 'Ilia State University — мероприятия', 'https://iliauni.edu.ge/en/siaxleebi-8/gonisdziebebi-346', 'html', 'ilia', 'https://iliauni.edu.ge/en'],
+  ['mit-online', 'mit', 'MIT — открытые онлайн-мероприятия', 'https://calendar.mit.edu/', 'json', 'localist', 'https://calendar.mit.edu/api/2/events?days=90&pp=60&experience=virtual'],
+  ['stanford-online', 'stanford', 'Stanford — открытые онлайн-мероприятия', 'https://events.stanford.edu/', 'json', 'localist', 'https://events.stanford.edu/api/2/events?days=90&pp=60&experience=virtual'],
+  ['tg-studygrants', 'telegram', '@studygrants', 'https://t.me/studygrants', 'telegram', '', 'https://t.me/s/studygrants'],
+  ['tg-sci-career', 'telegram', '@sci_career', 'https://t.me/sci_career', 'telegram', '', 'https://t.me/s/sci_career'],
+  ['tg-blastim', 'telegram', '@blastim', 'https://t.me/blastim', 'telegram', '', 'https://t.me/s/blastim'],
+  ['tg-biotech-deal', 'telegram', '@BiotechDealWatch', 'https://t.me/BiotechDealWatch', 'telegram', '', 'https://t.me/s/BiotechDealWatch'],
+  ['tg-worldabroad', 'telegram', '@worldabroad', 'https://t.me/worldabroad', 'telegram', '', 'https://t.me/s/worldabroad'],
+  ['msu-sciclub', 'msu', 'Чат научного клуба ФББ МГУ', 'https://t.me/sciclub_fbb_msu', ''],
 ].map(([id, organization, name, url, reader, calendar, feedUrl]) => ({
   id, organization, name, url, reader, feedUrl: feedUrl ?? url, ...(calendar ? { calendar } : {}),
   ...(calendar === 'helsinki' ? { articleOrigins: ['https://tapahtumat.helsinki.fi'] } : {}),
+  ...(reader === 'telegram' ? { eventPostsOnly: true } : {}),
 }));
 
 export const sourceDirectory = [
@@ -56,13 +88,19 @@ export const sourceDirectory = [
 const defaultIds = [
   'itmo-events', 'itmo-announces', 'itmo-biotech-tg', 'msu-lomonosov', 'hse-events', 'nu-events',
   'helsinki-events', 'goettingen-events', 'jinr-news', 'global-biohackathons',
+  'tg-studygrants', 'tg-sci-career', 'tg-blastim', 'tg-biotech-deal', 'tg-worldabroad',
+  'skoltech-events', 'almazov-tg', 'mgimo-tg', 'kfu-events', 'sirius-events',
+  'ysu-events', 'aua-events', 'tsu-events', 'ilia-events', 'mit-online', 'stanford-online',
 ];
+
+export const sourceBatchSize = 10;
+const sourceBatchCount = 3;
 
 export function selectedSources(value) {
   const ids = value?.trim() ? [...new Set(value.split(',').map(id => id.trim()).filter(Boolean))] : defaultIds;
   const chosen = ids.map(id => sourceDirectory.find(source => source.id === id && source.reader));
-  if (!ids.length || ids.length > 10 || chosen.some(source => !source)) {
-    throw new Error('BOT_SOURCE_IDS: укажите до 10 идентификаторов читаемых лент.');
+  if (!ids.length || ids.length > sourceBatchCount * sourceBatchSize || chosen.some(source => !source)) {
+    throw new Error('BOT_SOURCE_IDS: укажите до 30 идентификаторов читаемых лент.');
   }
   return chosen;
 }

@@ -7,10 +7,19 @@ const clean = value => parser.clean(String(value ?? '').replace(/&([a-z]+);/gi, 
 const attr = (tag, name) => tag.match(new RegExp('\\b' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')', 'i'))?.slice(1).find(Boolean) ?? '';
 const link = html => attr(String(html?.match(/<a\b[^>]*>/i)?.[0] ?? ''), 'href');
 const russianMonths = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const russianMonth = '(?:' + russianMonths.join('|') + ')';
+const englishMonth = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const field = (html, name) => html.match(new RegExp('<(div|span|p|h[1-6])\\b[^>]*class=["\'][^"\']*\\b' + name +
+  '\\b[^"\']*["\'][^>]*>([\\s\\S]*?)<\\/\\1>', 'i'))?.[2] ?? '';
+const earliestFirst = (a, b) => (a.start || a.end).localeCompare(b.start || b.end);
 
 function dates(value) {
+  value = value.replace(new RegExp('(\\d{1,2})(?:\\s+(' + russianMonth + '))?\\s*[-–—]\\s*(\\d{1,2})\\s+(' +
+    russianMonth + ')\\s+(20\\d\\d)', 'gi'), (_whole, day, beginningMonth, end, month, year) =>
+    [day, beginningMonth || month, year, end, month, year].join(' '));
+  value = value.replace(new RegExp('(\\d{1,2})\\s+(' + englishMonth + '),?\\s+(20\\d\\d)', 'gi'), '$2 $1 $3');
   const found = [];
-  for (const match of value.matchAll(/\b(?:20\d\d-\d\d-\d\d|\d{1,2}\.\d{1,2}\.20\d\d|\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+20\d\d|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d\d)\b/gi)) {
+  for (const match of value.matchAll(/\b(?:20\d\d-\d\d-\d\d(?=T|\b)|(?:\d{1,2}\.\d{1,2}\.20\d\d|\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+20\d\d|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+20\d\d)\b)/gi)) {
     const raw = match[0];
     const numeric = /^(?:(\d{1,2})\.(\d{1,2})\.(20\d\d))$/.exec(raw);
     const russian = /^(\d{1,2})\s+([а-яё]+)\s+(20\d\d)$/i.exec(raw);
@@ -26,13 +35,66 @@ function dates(value) {
   return found;
 }
 
+export { dates as calendarDates };
+
 function calendarType(title, category) {
   if (/educational program|довузовская подготовка|weiterbildung/i.test(category)) return 'education';
   if (/guest lecture|\bseminars?\b|\bworkshops?\b|\bwebinars?\b|Vorlesung|Kolloquium|Vortrag/i.test(title + ' ' + category)) return 'seminar';
   if (/conferences?|Tagung|Konferenz/i.test(title + ' ' + category)) return 'conference';
+  if (/научн\p{L}*\s+конгресс|\bcongress\b/i.test(title)) return 'conference';
   if (/интеллектуальн\p{L}*\s+турнир|wettbewerb/i.test(title)) return 'competition';
-  const fromTitle = parser.eventType(title);
+  const fromTitle = parser.eventType(title) || parser.eventType(category);
   return fromTitle || 'event';
+}
+
+function structuredEvents(body, source, today, push) {
+  const page = JSON.parse(body);
+  if (!Array.isArray(page.events)) throw new Error('В календаре нет массива мероприятий.');
+  for (const row of page.events) {
+    if (source.calendar === 'tribe') {
+      if (row.status !== 'publish') continue;
+      const category = (row.categories ?? []).map(item => item.name).join(' ');
+      const date = dates([row.start_date, row.end_date].join(' '));
+      if (date.length) push({ title: row.title, href: row.url, text: row.description, category, publishedDates: date,
+        explicitEvent: /open class|open house|academic dialogue|lecture|workshop/i.test(row.title) });
+      continue;
+    }
+    const event = row.event;
+    if (!['virtual', 'hybrid'].includes(event?.experience) ||
+        event.private || event.rejected || /cancelled|canceled|postponed/i.test(event.status ?? '')) continue;
+    const category = (event.filters?.event_types ?? []).map(item => item.name).join(' ');
+    if (/academic dates|career fair|sports|athletics|social event/i.test(category) ||
+        /financial counseling|by appointment only|campus tour/i.test(event.title ?? '')) continue;
+    const date = (event.event_instances ?? []).map(instance => dates([instance.event_instance?.start, instance.event_instance?.end].join(' ')))
+      .find(days => days[0] && days.at(-1) >= today);
+    if (!date) continue;
+    push({ title: event.title, href: event.localist_url, text: event.description_text ?? event.description,
+      category, publishedDates: date, format: event.experience === 'virtual' ? 'online' : 'hybrid',
+      explicitEvent: /lecture|conference|symposium|seminar|presentation|workshop|training|forum/i.test(category) });
+  }
+}
+
+function skoltechEvents(body, today, push) {
+  const quoted = /"(?:\\.|[^"\\])*"/.source;
+  const data = new RegExp('\\{id:\\d+,title:(' + quoted + '),[^{}]*?startDate:(' + quoted +
+    '),finishDate:(' + quoted + '),link:(' + quoted + ')\\}', 'g');
+  for (const [, rawTitle, rawStart, rawEnd, rawUrl] of body.matchAll(data)) {
+    const publishedDates = dates(JSON.parse(rawStart) + ' ' + JSON.parse(rawEnd));
+    push({ title: JSON.parse(rawTitle), href: JSON.parse(rawUrl), publishedDates });
+  }
+  for (const card of body.split(/<div\b[^>]*class=["']description_content["'][^>]*>/i).slice(1)) {
+    const title = field(card, 'text--t2-h5');
+    const date = clean(field(card, 'description_content--student'));
+    const url = link(card);
+    const month = date.match(new RegExp('^(' + englishMonth + ')\\s+\\d{1,2}', 'i'))?.[1];
+    if (!title || !month) continue;
+    const year = Number(today.slice(0, 4));
+    const monthNumber = new Date(month + ' 1, 2020 UTC').getUTCMonth() + 1;
+    const currentMonth = Number(today.slice(5, 7));
+    const eventYear = year + (currentMonth === 12 && monthNumber <= 2 ? 1 : currentMonth <= 2 && monthNumber === 12 ? -1 : 0);
+    const publishedDates = dates(date.replace(/^(.*?\d{1,2})(?=\s*[,–-]|$).*/, '$1 ' + eventYear));
+    if (publishedDates.length) push({ title, href: url, publishedDates });
+  }
 }
 
 export function parseUniversityCalendar(body, source, now) {
@@ -45,20 +107,60 @@ export function parseUniversityCalendar(body, source, now) {
   }
   const base = source.feedUrl;
   const items = new Map();
-  function push({ title, href, text, category = '', publishedDates = [] }) {
+  function push({ title, href, text = '', category = '', publishedDates = [], format, explicitEvent }) {
     const url = parser.url(href, base);
     title = clean(title).slice(0, 250);
     if (!url || title.length < 6 || (publishedDates.at(-1) && publishedDates.at(-1) < today)) return;
+    const eventType = calendarType(title, category);
+    if (items.has(parser.key(url))) return;
     const registration = parser.registrationInfo([text]);
     items.set(parser.key(url), {
       title, url, start: publishedDates[0] ?? '', end: publishedDates[1] ?? '',
-      published: '', text: clean(text).slice(0, 1200), sourceId: source.id, sourceName: source.name, sourceUrl: source.url,
-      directEvent: true, isEvent: true, eventType: calendarType(title, category), registration,
+      published: '', text: clean([category, text].filter(Boolean).join('. ')).slice(0, 1200), sourceId: source.id, sourceName: source.name, sourceUrl: source.url,
+      directEvent: true, isEvent: true, eventType: eventType === 'event' && explicitEvent ? 'seminar' : eventType, registration,
+      ...(format ? { format } : {}),
       deadline: registration.closes?.date ?? '',
     });
   }
 
-  if (source.calendar === 'msu-lomonosov') {
+  if (['localist', 'tribe'].includes(source.calendar)) {
+    structuredEvents(body, source, today, push);
+    return [...items.values()].sort(earliestFirst).slice(0, 35);
+  } else if (source.calendar === 'skoltech') {
+    skoltechEvents(body, today, push);
+  } else if (source.calendar === 'ysu') {
+    for (const [, card] of body.matchAll(/<article\b[^>]*\bnode--type-event\b[^>]*>([\s\S]*?)<\/article>/gi)) {
+      const title = card.match(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/i)?.[1];
+      const time = card.match(/<time\b[^>]*>/i)?.[0] ?? '';
+      const publishedDates = dates(attr(time, 'datetime'));
+      if (publishedDates.length) push({ title, href: link(card), text: clean(card), publishedDates });
+    }
+  } else if (source.calendar === 'sirius' || source.calendar === 'tsu' || source.calendar === 'ilia') {
+    for (const [, attrs, card] of body.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+      const cls = attr(attrs, 'class').split(/\s+/);
+      const href = attr(attrs, 'href');
+      if (source.calendar === 'sirius' && cls.includes('events_item')) {
+        const category = clean(field(card, 'events_item-category'));
+        const publishedDates = dates(clean(field(card, 'events_item-date')));
+        if (publishedDates.length) push({ title: field(card, 'events_item-title'), href, text: clean(card),
+          category: category + (parser.eventType(category) ? '' : '. Educational program'), publishedDates });
+      } else if (source.calendar === 'tsu' && cls.includes('events-item')) {
+        const date = clean(field(card, 'date')).match(/(\d{1,2})\/(\d{1,2})\s+(20\d\d)/);
+        if (date) push({ title: field(card, 'title'), href, text: clean(card), publishedDates: dates(date.slice(1).join('.')) });
+      } else if (source.calendar === 'ilia' && cls.includes('news_wrapper') && clean(field(card, 'news_type')) === 'Events') {
+        const publishedDates = dates(clean(field(card, 'news_date')));
+        if (publishedDates.length) push({ title: field(card, 'news_info'), href, text: clean(card), publishedDates });
+      }
+    }
+  } else if (source.calendar === 'kfu') {
+    for (const [, row] of body.matchAll(/<tr\b[^>]*\bkonf_tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const [, heading, date, , category] = [...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(match => match[1]);
+      if (!heading || !date) continue;
+      const title = heading.split(/<br\b|<i\b/i)[0];
+      const publishedDates = dates(clean(date));
+      if (publishedDates.length) push({ title, href: link(title) || link(heading), text: clean(heading), category: clean(category), publishedDates });
+    }
+  } else if (source.calendar === 'msu-lomonosov') {
     for (const match of body.matchAll(/<article\b[^>]*\bevent-card\b[^>]*>([\s\S]*?)<\/article>/gi)) {
       const card = match[1];
       const organizer = clean(card.match(/<span\b[^>]*itemprop=["']org["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]);

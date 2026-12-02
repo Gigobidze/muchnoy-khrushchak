@@ -12,5 +12,11 @@
 [functions.scan]
   schedule = "5 * * * *"
 
+[functions.scan-2]
+  schedule = "7 * * * *"
+
+[functions.scan-3]
+  schedule = "9 * * * *"
+
 [functions.notify]
-  schedule = "10 * * * *"
+  schedule = "12 * * * *"

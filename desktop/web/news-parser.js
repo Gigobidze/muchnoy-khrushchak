@@ -193,14 +193,16 @@
   body=String(body||'');if(/<!DOCTYPE[^>]*\[|<!ENTITY/i.test(body))throw Error('Лента содержит неподдерживаемые XML-сущности.');
   checkPage(body);
   const result=[];
-  function push(raw){const target=url(raw.url,source.feedUrl||source.url);const title=clean(raw.title).slice(0,250);if(!target||title.length<8)return;result.push({url:target,title,text:clean(raw.text).slice(0,1400),published:date(raw.published),sourceId:source.id,sourceName:source.name,sourceUrl:source.url,eventUrl:raw.eventUrl?url(raw.eventUrl,source.url):'',directEvent:Boolean(raw.directEvent)});}
+  function push(raw){const target=url(raw.url,source.feedUrl||source.url);const title=clean(raw.title).slice(0,250);if(!target||title.length<8)return;result.push({url:target,title,text:clean(raw.text).slice(0,1400),published:date(raw.published),sourceId:source.id,sourceName:source.name,sourceUrl:source.url,eventUrl:raw.eventUrl?url(raw.eventUrl,source.url):'',directEvent:Boolean(raw.directEvent),...(raw.lines?{lines:raw.lines}:{})});}
   if(source.reader==='telegram'){
    const starts=[...body.matchAll(/<div\b[^>]*class=["'][^"']*tgme_widget_message_wrap[^"']*["'][^>]*>/gi)].map(m=>m.index);
    for(let i=0;i<starts.length;i++){
     const block=body.slice(starts[i],starts[i+1]||body.length),post=attr((block.match(/<div\b[^>]*data-post=["'][^"']+["'][^>]*>/i)||[])[0],'data-post');
     if(!/^[a-zA-Z0-9_]+\/\d+$/.test(post))continue;
     const m=block.match(/<div\b[^>]*class=["'][^"']*tgme_widget_message_text[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);if(!m)continue;
-    const text=clean(m[1]);push({url:'https://t.me/'+post,title:text.split(/(?<=[.!?])\s/)[0].slice(0,220),text,published:attr((block.match(/<time\b[^>]*>/i)||[])[0],'datetime'),eventUrl:outgoing(m[1],'https://t.me/'+post)});
+    const text=clean(m[1]), lines=source.eventPostsOnly?m[1].split(/<br\b[^>]*>/i).map(clean).filter(Boolean).slice(0,80):[];
+    const title=lines[0]?.length>=8?lines[0]:text.split(/(?<=[.!?])\s/)[0];
+    push({url:'https://t.me/'+post,title:title.slice(0,220),text,published:attr((block.match(/<time\b[^>]*>/i)||[])[0],'datetime'),eventUrl:outgoing(m[1],'https://t.me/'+post),lines:lines.length?lines:null});
    }
    if(!starts.length)throw Error('Публичные сообщения канала недоступны. Приватные каналы не читаются.');
   }else if(/<(?:rss\b|feed\b|rdf:RDF\b)/i.test(body)){

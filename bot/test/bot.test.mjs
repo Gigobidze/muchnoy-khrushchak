@@ -7,7 +7,9 @@ import { matchesRegistration, registrationStatus } from '../lib/registration.mjs
 import { inspectDetails, seedCards } from '../lib/event-data.mjs';
 import { cardCollection } from '../lib/workspace.mjs';
 import { isRelevantAnnouncement } from '../lib/relevance.mjs';
-import { groupedSources, sourceDirectory } from '../lib/source-directory.mjs';
+import { groupedSources, sourceBatchSize, sourceDirectory } from '../lib/source-directory.mjs';
+import { fitsFacets } from '../lib/personal.mjs';
+import { eventTopics } from '../lib/topics.mjs';
 import { parseUniversityCalendar } from '../lib/university-calendars.mjs';
 import webhook from '../functions/telegram.mjs';
 
@@ -106,9 +108,10 @@ test('successful catalog reads continue when an article redirects outside the so
   assert.throws(() => selectedSources('unknown'), /BOT_SOURCE_IDS/);
 });
 
-test('default tracking covers the five new universities and the ITMO group contains all resources', () => {
+test('default tracking covers the requested organizations and fits the scheduled batches', () => {
   const active = selectedSources();
-  assert.equal(active.length, 10);
+  assert.equal(active.length, 26);
+  assert(active.length <= 3 * sourceBatchSize);
   const groups = groupedSources(sourceDirectory);
   assert.equal(groups.find(group => group.id === 'itmo').items.length, 48);
   assert.equal(active.filter(item => item.organization === 'itmo').length, 3);
@@ -116,6 +119,49 @@ test('default tracking covers the five new universities and the ITMO group conta
     assert(active.some(source => source.organization === id));
     assert(groups.find(group => group.id === id).items.length >= 2);
   }
+  for (const id of ['skoltech', 'almazov', 'mgimo', 'kfu', 'sirius', 'ysu', 'aua', 'tsu', 'ilia', 'mit', 'stanford']) {
+    assert(active.some(source => source.organization === id), id);
+  }
+  assert.equal(active.filter(item => item.organization === 'telegram').length, 5);
+  assert(groups.find(group => group.id === 'msu').items.some(item => item.id === 'msu-sciclub' && !item.reader));
+});
+
+test('public event feeds preserve registration dates and skip news, vacancies and expired postings', async () => {
+  const [channel] = selectedSources('tg-studygrants');
+  const when = Date.parse('2026-12-02T10:00:00Z');
+  const post = (id, body) => '<div class="tgme_widget_message_wrap"><div data-post="studygrants/' + id +
+    '"><div class="tgme_widget_message_text">' + body + '</div><time datetime="2026-12-01T10:00:00Z"></time></div></div>';
+  const feed = post(21, '<b>Стипендия на обучение физике за рубежом</b><br>Приём заявок открыт. Дедлайн 14 января.') +
+    post(22, 'Вакансия в лабораторию<br>Работа по биологии. Подать заявку до 08.12.2026.') +
+    post(23, 'Научный семинар<br>Регистрация до 30 ноября 2026.') +
+    post(24, 'Новость рынка: компания заключила сделку по биотехнологиям.');
+  const { catalog } = await collectCatalog(initialCatalog, [channel], async () => new Response(feed), when);
+  assert.equal(catalog.events.length, 1);
+  assert.equal(catalog.news.length, 1);
+  assert.equal(catalog.events[0].registration.closes.date, '2027-01-14');
+  assert(fitsFacets(catalog.events[0], { topic: 'education' }));
+  assert(!fitsFacets(catalog.events[0], { topic: 'biotech' }));
+});
+
+test('US calendars use confirmed online attendance and thematic filters support older cards', async () => {
+  const [source] = selectedSources('stanford-online');
+  const when = Date.parse('2026-12-02T10:00:00Z');
+  const record = (slug, title, experience, category) => ({ event: {
+    title, experience, localist_url: 'https://events.stanford.edu/event/' + slug,
+    description_text: 'Data Science for Public Health', filters: { event_types: [{ name: category }] },
+    event_instances: [{ event_instance: { start: '2026-12-04T10:00:00-08:00' } }],
+  } });
+  const body = JSON.stringify({ events: [
+    record('health', 'Data Science and Public Health Seminar', 'virtual', 'Lecture/Presentation/Talk'),
+    record('term', 'End of quarter', 'virtual', 'Academic Dates'),
+    record('campus', 'Computer science seminar on campus', 'inperson', 'Class/Seminar'),
+  ] });
+  const { catalog } = await collectCatalog(initialCatalog, [source], async address =>
+    new Response(address === source.feedUrl ? body : null, { status: address === source.feedUrl ? 200 : 503 }), when);
+  assert.equal(catalog.events.length, 1);
+  assert.equal(catalog.events[0].format, 'online');
+  assert.deepEqual(eventTopics(catalog.events[0]).sort(), ['computing', 'medicine']);
+  assert(fitsFacets({ title: 'Международное право на семинаре', topics: ['other'] }, { topic: 'politics-law' }));
 });
 
 test('official university calendar formats yield event links and published days', async () => {

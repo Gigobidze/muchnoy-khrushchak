@@ -3,6 +3,7 @@ import { inspectDetails, mergeDetails, quickDetails } from './event-data.mjs';
 import { pinnedPublicFetch } from './public-page.mjs';
 import { isLeisureHeadline, isRelevantAnnouncement, isRelevantHeadline } from './relevance.mjs';
 import { parseUniversityCalendar } from './university-calendars.mjs';
+import { parseChannelEvents } from './channel-events.mjs';
 
 const parser = globalThis.KhrushchakNewsParser;
 const pageLimit = 3_000_000;
@@ -26,7 +27,7 @@ async function fetchPage(address, source, fetcher) {
       signal,
       headers: {
         'User-Agent': 'Muchnoy-Khrushchak/1.0 (event announcement reader)',
-        Accept: 'text/html,application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.3',
+        Accept: 'text/html,application/json,application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.3',
         'Accept-Encoding': 'identity',
       },
     });
@@ -85,7 +86,8 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
     let reason = '';
     try {
       const page = await fetchPage(source.feedUrl, source, fetcher);
-      items = source.calendar ? parseUniversityCalendar(page, source, now) : parser.parse(page, source, 'all', now);
+      items = source.calendar ? parseUniversityCalendar(page, source, now)
+        : source.eventPostsOnly ? parseChannelEvents(page, source, now) : parser.parse(page, source, 'all', now);
     } catch (error) {
       reason = error.cause?.code ?? error.message;
     }
@@ -176,6 +178,7 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
       source: item.sourceName,
       sourceId: item.sourceId,
       type: item.eventType || parser.eventType(item.title) || 'event',
+      ...(item.format ? { format: item.format } : {}),
       start: item.start || '',
       end: item.end || '',
       deadline: registration.closes?.date || item.deadline || '',

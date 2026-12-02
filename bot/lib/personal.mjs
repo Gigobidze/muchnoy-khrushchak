@@ -2,6 +2,7 @@ import '../../android/assets/mobile-core.js';
 import { createHash } from 'node:crypto';
 import { readRecord, writeRecord } from './storage.mjs';
 import { registrationWindow, deadlineInstant } from './registration.mjs';
+import { eventTopics, topics } from './topics.mjs';
 
 const core = globalThis.KhrushchakCore;
 const personalLimit = 200;
@@ -10,7 +11,6 @@ export const educationLevels = {
 };
 export const prices = { free: 'Бесплатно', paid: 'Платно', unknown: 'Не указано' };
 export const formats = { online: 'Онлайн', offline: 'Очно', hybrid: 'Гибрид', unknown: 'Не указано' };
-export const topics = { biology: 'Биология', bioinformatics: 'Биоинформатика', ecology: 'Экология', biotech: 'Биотехнологии', other: 'Другое' };
 export const facets = { price: prices, audience: educationLevels, format: formats, topic: topics };
 export const profileFields = { university: 'Учебное заведение', year: 'Курс', country: 'Страна обучения', citizenship: 'Гражданство', age: 'Возраст' };
 const bounded = (value, limit) => String(value ?? '').trim().slice(0, limit);
@@ -43,7 +43,7 @@ export function fitsFacets(event, filters) {
   return (!filters.price || (event.price || 'unknown') === filters.price) &&
     (!filters.format || (event.format || 'unknown') === filters.format) &&
     (!filters.audience || (event.audience ?? []).includes(filters.audience)) &&
-    (!filters.topic || (event.topics ?? []).includes(filters.topic));
+    (!filters.topic || eventTopics(event).includes(filters.topic));
 }
 
 export function allowedUrl(value) { return core.safeUrl(value); }
@@ -86,7 +86,7 @@ export function portableEvent(event) {
   }
   return {
     id: event.id ?? String(event.sequence), name: event.title, organizer: event.organizer || event.source || '',
-    summary: event.summary || event.text || '', type: event.type || 'event', topics: event.topics ?? [],
+    summary: event.summary || event.text || '', type: event.type || 'event', topics: eventTopics(event),
     audience: event.audience ?? [], start: event.start || '', end: event.end || '', deadline: event.deadline || '',
     price: event.price || 'unknown', format: event.format || 'unknown', facts: event.facts ?? {}, sources,
     entityKind: event.entityKind || 'event', archived: Boolean(event.archived), registrationClosed: Boolean(event.registrationClosed),

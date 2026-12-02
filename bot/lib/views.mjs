@@ -1,5 +1,6 @@
 import { matchesRegistration, registrationStatus, registrationWindow } from './registration.mjs';
 import { educationLevels, formats, prices } from './personal.mjs';
+import { eventTopics, topics } from './topics.mjs';
 
 export const labels = {
   hackathon: 'Хакатон',
@@ -185,6 +186,7 @@ export function eventView(event, filter, page, registration = 'all', now = Date.
     '\n' + bold('Для кого') + '  ' + escaped(clip(eventAudience(event), 230)),
     bold('Стоимость') + '  ' + escaped(clip(eventPrice(event), 230)),
     bold('Формат') + '  ' + escaped(formats[event.format] || 'Не указан'),
+    bold('Тематика') + '  ' + escaped(eventTopics(event).map(key => topics[key]).join(', ')),
     eligible && escaped(eligible),
     event.source && '🗂 ' + bold('Источник') + '  ' + escaped(clip(event.source, 100)),
     (event.summary || event.text) && '\n' + escaped(clip(event.summary || event.text, 550)),
@@ -216,7 +218,7 @@ export function sourcesHelpView() {
     bold('Как добавить источник'),
     'Владелец бота добавляет общую ленту в <code>bot/lib/source-directory.mjs</code>. Личную ленту можно добавить через «Мои источники».',
     'Укажи уникальный <code>id</code>, название <code>name</code>, адрес <code>url</code> и адрес чтения <code>feedUrl</code>. Для страницы укажи <code>reader: html</code>, для RSS/Atom — <code>reader: rss</code>.',
-    'Добавь идентификатор в <code>BOT_SOURCE_IDS</code> и перезапусти бота. Можно выбрать до 10 источников.',
+    'Добавь идентификаторы в <code>BOT_SOURCE_IDS</code> и опубликуй проект заново. Можно выбрать до 30 лент.',
   ].join('\n\n'), [[button('‹ К источникам', 'sources'), menuButton()]]);
 }
 

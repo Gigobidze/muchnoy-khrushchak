@@ -1,5 +1,6 @@
 import '../../android/assets/mobile-core.js';
 import seed from '../../desktop/seed.json' with { type: 'json' };
+import { eventTopics } from './topics.mjs';
 
 const core = globalThis.KhrushchakCore;
 export const seedCards = seed.events.map((event, index) => ({
@@ -57,8 +58,8 @@ export async function inspectDetails(html, item) {
   const price = (freeLine && costLine) || (parsed.price === 'free' && costLine) || (parsed.price === 'paid' && freeLine)
     ? 'unknown' : parsed.price !== 'unknown' ? parsed.price : freeLine ? 'free' : costLine ? 'paid' : 'unknown';
   if (fees.length && (parsed.price === 'unknown' || price === 'unknown')) facts.price = evidence(fees.join(' '));
-  const format = parsed.format !== 'unknown' ? parsed.format : formatFrom(lines);
-  const topics = core.tags([item.title, item.text, parsed.summary].join(' '));
+  const format = item.format || (parsed.format !== 'unknown' ? parsed.format : formatFrom(lines));
+  const topics = eventTopics({ ...item, summary: parsed.summary });
   if (!facts.reputation) {
     const reputation = lines.find(line => /аккредитован|признан.{0,35}(?:университет|ассоциаци)|отбор.{0,20}(?:международн|национальн)|accredited|recognized by/i.test(line));
     if (reputation) facts.reputation = evidence(reputation);
@@ -80,7 +81,7 @@ export function mergeDetails(event, details) {
   if (details.price !== 'unknown' || !event.price || details.facts?.price) event.price = details.price ?? 'unknown';
   if (details.format !== 'unknown' || !event.format) event.format = details.format ?? 'unknown';
   if (details.audience?.length || !event.audience) event.audience = details.audience ?? [];
-  if (details.topics?.length) event.topics = details.topics;
+  if (details.topics?.length) event.topics = eventTopics({ ...event, topics: [...(event.topics ?? []), ...details.topics] });
   if (details.organizer) event.organizer = details.organizer;
   if (details.summary) event.summary = details.summary;
 }
