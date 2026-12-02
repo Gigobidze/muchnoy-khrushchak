@@ -222,6 +222,39 @@ test('existing events gain registration dates without changing IDs or subscripti
   assert.equal(saved.events[0].registration, undefined);
 });
 
+test('Sirius application deadlines are read from program pages and restored on existing cards', async () => {
+  const [sirius] = selectedSources('sirius-events');
+  const when = Date.parse('2026-12-02T08:00:00Z');
+  const title = 'Медиаосвещение культурных событий';
+  const programPath = '/admission/educational-modules-and-activities/drugie-programmi/mediaosveshchenie-kulturnykh-sobytiy/';
+  const url = new URL(programPath, sirius.url).href.replace(/\/$/, '');
+  const feed = `<a class="events_item" href="${programPath}"><div>Набор открыт</div>
+    <div class="events_item-date">14–21 декабря 2026</div><div class="events_item-title">${title}</div>
+    <div class="events_item-category">Другие программы</div></a>`;
+  const program = `<main><div class="pg_block_title">${title}</div>
+    <div class="pg_block_text">Короткая образовательная программа для специалистов по медиакоммуникациям</div>
+    <div class="pg_block_date">14–21 декабря 2026</div><a href="/register/">Подать заявку</a>`;
+  const deadlineLabel = '<div class="pg_block_date_text">Срок подачи заявки: <span class="pg_block_date">8 декабря 2026</span></div>';
+  const scan = (catalog, deadline) => collectCatalog(catalog, [sirius], async address =>
+    new Response(address === sirius.feedUrl ? feed : program + deadline + '</main>'), when);
+
+  const { catalog: before } = await scan(initialCatalog, '');
+  assert.equal(before.events.length, 1);
+  assert.deepEqual(before.events[0].registration, {});
+  before.reviewed.push(['details:' + url, when + 86400000]);
+
+  for (const saved of [initialCatalog, before]) {
+    const { catalog } = await scan(saved, deadlineLabel);
+    assert.equal(catalog.events.length, 1);
+    const [event] = catalog.events;
+    assert.equal(event.sequence, before.events[0].sequence);
+    assert.equal(event.start, '2026-12-14');
+    assert.equal(event.end, '2026-12-21');
+    assert.equal(event.deadline, '2026-12-08');
+    assert.deepEqual(event.registration, { closes: { date: '2026-12-08' } });
+  }
+});
+
 test('registration filters use the published time zone and keep incomplete windows uncertain', () => {
   const opens = { date: '2026-12-10', time: '10:00', zone: 'МСК' };
   const closes = { date: '2026-12-10', time: '22:30', zone: 'МСК' };

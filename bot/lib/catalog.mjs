@@ -80,8 +80,9 @@ async function fetchPage(address, source, fetcher) {
 export async function collectCatalog(previous, sources, fetcher = fetch, now = Date.now()) {
   const reviewed = new Map(previous.reviewed);
   const loaded = new Map();
-  const migrationKey = url => 'details:' + parser.key(url);
   const reports = await Promise.all(sources.map(async source => {
+    const needsRegistration = event => source.calendar === 'sirius' && !event.registration?.closes;
+    const migrationKey = event => (needsRegistration(event) ? 'sirius-registration:' : 'details:') + parser.key(event.url);
     let items = [];
     let reason = '';
     try {
@@ -96,12 +97,13 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
     const canRead = item => parser.canReadArticle(item.url, source) ||
       source.articleOrigins?.includes(URL.parse(item.url)?.origin);
     const ready = unseen.filter(item => !canRead(item));
-    const old = previous.events.find(event => isRelevantAnnouncement(event) && (!event.detailsChecked || !event.registration) && (event.sourceId ?? event.source) ===
-      (event.sourceId ? source.id : source.name) && canRead(event) && (reviewed.get(migrationKey(event.url)) ?? 0) <= now);
+    const old = previous.events.find(event => (event.sourceId ?? event.source) === (event.sourceId ? source.id : source.name) &&
+      (!event.detailsChecked || !event.registration || needsRegistration(event)) && isRelevantAnnouncement(event) &&
+      canRead(event) && (reviewed.get(migrationKey(event)) ?? 0) <= now);
     const articles = unseen.filter(item => canRead(item) && (!old || parser.key(item.url) !== parser.key(old.url)))
       .sort((a, b) => Number(b.isEvent && isRelevantAnnouncement(b)) - Number(a.isEvent && isRelevantAnnouncement(a)) ||
         Number(b.isEvent) - Number(a.isEvent)).slice(0, articlesPerSource - Number(Boolean(old)));
-    if (old) articles.push({ ...old, sourceId: source.id, backfill: true });
+    if (old) articles.push({ ...old, sourceId: source.id, backfill: migrationKey(old) });
     const scanned = await Promise.all(articles.map(async item => {
       try {
         const key = parser.key(item.url);
@@ -149,7 +151,7 @@ export async function collectCatalog(previous, sources, fetcher = fetch, now = D
   const candidates = reports.flatMap(report => report.items).sort((a, b) => Number(!!b.articleChecked) - Number(!!a.articleChecked));
   for (const item of candidates) {
     const url = parser.key(item.url), eventUrl = parser.key(item.eventUrl);
-    const reviewKey = item.backfill ? migrationKey(url) : url;
+    const reviewKey = item.backfill || url;
     if (!newReviews.has(reviewKey)) newReviews.set(reviewKey, item.retryAfter ?? now + 7 * 24 * hour);
     if (item.backfill && !item.articleChecked) continue;
     const existing = known.get(url) ?? known.get(eventUrl);
